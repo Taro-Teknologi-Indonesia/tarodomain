@@ -30,19 +30,22 @@ Files: tla-id/Cursor.tlaid, tla-id/Cursor.cfgid, tla-id/Cursor_bug.cfgid
 [x] _bug (cursor by event ID) strands an event (P4)
 [x] The fixed config (positions in commit order) passes "every committed event is eventually delivered" (P4)
 Step S1.6 · P7 model: compensation (#3)
-Files: tla-id/Compensation.tlaid, tla-id/Compensation.cfgid
+Files: tla-id/Compensation.tlaid, tla-id/Compensation.cfgid, tla-id/README.md
 [ ] Model compensation with a crash allowed anywhere: the stack is stored as names, and steps are popped and saved one at a time
 [ ] Check: every finished step is compensated exactly once, in reverse order, and a crash mid-compensation resumes without repeating a step (P7)
-[ ] A counterexample becomes a new row (P8, P9 …) in Problems to fix, with a _bug config here
+[ ] README gets a Findings section: one row per counterexample, with its ID, model, _bug config, the invariant it breaks, and its status. It starts with P1–P5 against the models of Steps S1.2–S1.5
+[ ] A counterexample here takes the next ID (P8, P9 …): a _bug config that reproduces it, a row in Findings, and the same row in the Problems to fix table on this doc's main tab
+[ ] Each new ID also gets a spec-text step in Phase S2 and a box in each port's plan, as P1–P6 have
 Step S1.7 · P7 model: timeouts (#4)
-Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid
+Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/README.md
 [ ] Model the timeout scheduler racing a late event for the same saga, and two scheduler runs overlapping after a lease expires
 [ ] Check: a saga is compensated or failed once, never both, and a late event after the timeout doesn't restart it (P7)
+[ ] A counterexample is recorded as in Step S1.6: a _bug config, a Findings row, a Problems to fix row, a Phase S2 step and boxes in the port plans
 Step S1.8 · P7 model: nested strong-mode commands (#6)
 Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/README.md
 [ ] Model a saga dispatching inside the outer command's unit of work, a conflict in the inner command, and the outer retry
 [ ] Check: nothing from a failed attempt is visible, and the retried attempt doesn't run the saga step twice (P7)
-[ ] README: which models ran clean, and the rows any counterexample added
+[ ] A counterexample is recorded as in Step S1.6, and Findings says which of the S1.6–S1.8 models ran clean
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save
