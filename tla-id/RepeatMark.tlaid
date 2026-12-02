@@ -1,0 +1,183 @@
+--------------------------- MODUL RepeatMark ---------------------------
+(***************************************************************************)
+(* P3: the repeat mark in eventual mode (README §11.2, §14.1).             *)
+(*                                                                         *)
+(* A client sends a command with an x-command-id and sends it again, with  *)
+(* the same ID, when it gets no answer. The EventualConsistencyPipeline    *)
+(* (§11.2) checks processed_commands, appends the events, publishes them   *)
+(* and marks the command, and a handler run can die between any two of     *)
+(* these steps. Appends use optimistic concurrency on the stream version:  *)
+(* a conflict goes back to the check (§14.1: re-check on each retry).      *)
+(*                                                                         *)
+(* Writes switches what commits together:                                  *)
+(*   "separate" - §11.2 as written: the append commits on its own, then    *)
+(*                the publish, then the mark. A crash after the append     *)
+(*                leaves no mark, and the retry appends again.             *)
+(*   "atomic"   - the fix: the events and the mark are one write (a        *)
+(*                transaction, or one D1 batch). processed_commands' key   *)
+(*                makes that write fail for a command already marked, and  *)
+(*                the bus publishes only after it commits.                 *)
+(***************************************************************************)
+MENGGUNAKAN HimpunanBilanganAsli
+
+KONSTANTA Commands,  \* command IDs the client sends, e.g. {"deposit-1"}
+          Workers,   \* pipeline runs that can work at the same time
+          MaxSends,  \* times the client may send each command: the first try and its retries
+          Writes     \* "separate" or "atomic"
+
+ASUMSI Writes DALAM {"separate", "atomic"} DAN MaxSends DALAM BilanganAsli
+
+VARIABEL sends,      \* sends[c]: times the client sent c
+         waiting,    \* waiting[c]: requests for c no run has taken yet
+         answered,   \* commands the client got an answer for: it stops retrying
+         local,      \* local[w]: run w's in-memory state; a crash wipes it
+         version,    \* the stream's version
+         applied,    \* applied[c]: times c's events were appended to the stream
+         marked,     \* processed_commands
+         committed,  \* events in the event store: <<command, version>>
+         published   \* events the bus published
+
+vars == <<sends, waiting, answered, local, version, applied, marked, committed, published>>
+
+Idle == [pc BERNILAI "idle", cmd BERNILAI "none", seen BERNILAI 0, ev BERNILAI <<"none", 0>>]
+
+TypeOK ==
+    DAN sends DALAM [Commands KE 0..MaxSends]
+    DAN waiting DALAM [Commands KE 0..MaxSends]
+    DAN answered BAGIAN DARI Commands
+    DAN marked BAGIAN DARI Commands
+    DAN version DALAM BilanganAsli
+    DAN applied DALAM [Commands KE BilanganAsli]
+    DAN published BAGIAN DARI committed
+    DAN SEMUA w DALAM Workers BERLAKU
+           local[w].pc DALAM {"idle", "received", "checked", "appended", "published", "committed"}
+
+Init ==
+    DAN sends     = [c DALAM Commands BERNILAI 0]
+    DAN waiting   = [c DALAM Commands BERNILAI 0]
+    DAN answered  = {}
+    DAN local     = [w DALAM Workers BERNILAI Idle]
+    DAN version   = 0
+    DAN applied   = [c DALAM Commands BERNILAI 0]
+    DAN marked    = {}
+    DAN committed = {}
+    DAN published = {}
+
+\* The client sends c: the first time, or again because no answer came
+\* (a timeout, or the run that had it died).
+Send(c) ==
+    DAN c TIDAK DALAM answered
+    DAN sends[c] < MaxSends
+    DAN sends' = [sends KECUALI sends[c] = SEKARANG + 1]
+    DAN waiting' = [waiting KECUALI waiting[c] = SEKARANG + 1]
+    DAN <<answered, local, version, applied, marked, committed, published>> TETAP
+
+Receive(w) ==
+    DAN local[w].pc = "idle"
+    DAN ADA c DALAM Commands SEHINGGA
+           DAN waiting[c] > 0
+           DAN waiting' = [waiting KECUALI waiting[c] = SEKARANG - 1]
+           DAN local' = [local KECUALI local[w] = [Idle KECUALI Idle.pc = "received", Idle.cmd = c]]
+    DAN <<sends, answered, version, applied, marked, committed, published>> TETAP
+
+\* The run answers the client and lets go of the command.
+Answer(w) ==
+    DAN answered' = answered GABUNG {local[w].cmd}
+    DAN local' = [local KECUALI local[w] = Idle]
+
+\* Check before: a marked command is a repeat, answered without running it.
+\* Otherwise load the aggregate and remember the stream version.
+Check(w) ==
+    DAN local[w].pc = "received"
+    DAN JIKA local[w].cmd DALAM marked
+        MAKA Answer(w)
+        SELAINNYA DAN local' = [local KECUALI local[w].pc = "checked", local[w].seen = version]
+                  DAN answered TETAP
+    DAN <<sends, waiting, version, applied, marked, committed, published>> TETAP
+
+\* The appended event, as the run remembers it.
+Event(w) == <<local[w].cmd, version + 1>>
+
+\* ---- Writes = "separate": append, publish, mark, each on its own ----
+Append(w) ==
+    DAN Writes = "separate"
+    DAN local[w].pc = "checked"
+    DAN JIKA version # local[w].seen
+        MAKA local' = [local KECUALI local[w].pc = "received"]   \* conflict: re-check and retry
+             DAN <<version, applied, committed>> TETAP
+        SELAINNYA DAN version' = version + 1
+                  DAN applied' = [applied KECUALI applied[local[w].cmd] = SEKARANG + 1]
+                  DAN committed' = committed GABUNG {Event(w)}
+                  DAN local' = [local KECUALI local[w].pc = "appended", local[w].ev = Event(w)]
+    DAN <<sends, waiting, answered, marked, published>> TETAP
+
+PublishSeparate(w) ==
+    DAN Writes = "separate"
+    DAN local[w].pc = "appended"
+    DAN published' = published GABUNG {local[w].ev}
+    DAN local' = [local KECUALI local[w].pc = "published"]
+    DAN <<sends, waiting, answered, version, applied, marked, committed>> TETAP
+
+Mark(w) ==
+    DAN Writes = "separate"
+    DAN local[w].pc = "published"
+    DAN marked' = marked GABUNG {local[w].cmd}
+    DAN Answer(w)
+    DAN <<sends, waiting, version, applied, committed, published>> TETAP
+
+\* ---- Writes = "atomic": events and mark in one write, publish after commit ----
+Commit(w) ==
+    DAN Writes = "atomic"
+    DAN local[w].pc = "checked"
+    DAN KONDISI local[w].cmd DALAM marked              \* the mark's key rejects the write: a repeat
+                 HASILNYA Answer(w) DAN <<version, applied, marked, committed>> TETAP
+           ATAU version # local[w].seen                \* conflict: re-check and retry
+                 HASILNYA DAN local' = [local KECUALI local[w].pc = "received"]
+                          DAN <<answered, version, applied, marked, committed>> TETAP
+           ATAU LAINNYA
+                 HASILNYA DAN version' = version + 1
+                          DAN applied' = [applied KECUALI applied[local[w].cmd] = SEKARANG + 1]
+                          DAN committed' = committed GABUNG {Event(w)}
+                          DAN marked' = marked GABUNG {local[w].cmd}
+                          DAN local' = [local KECUALI local[w].pc = "committed", local[w].ev = Event(w)]
+                          DAN answered TETAP
+    DAN <<sends, waiting, published>> TETAP
+
+PublishAtomic(w) ==
+    DAN Writes = "atomic"
+    DAN local[w].pc = "committed"
+    DAN published' = published GABUNG {local[w].ev}
+    DAN Answer(w)
+    DAN <<sends, waiting, version, applied, marked, committed>> TETAP
+
+\* Run w dies mid-command: its in-memory state is lost, and the client,
+\* with no answer, may send the command again.
+Crash(w) ==
+    DAN local[w].pc # "idle"
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<sends, waiting, answered, version, applied, marked, committed, published>> TETAP
+
+\* Nothing left to do: every run is idle, no request is waiting, and the
+\* client has its answer or has given up.
+Finished ==
+    DAN SEMUA w DALAM Workers BERLAKU local[w].pc = "idle"
+    DAN SEMUA c DALAM Commands BERLAKU waiting[c] = 0 DAN (c DALAM answered ATAU sends[c] = MaxSends)
+    DAN vars TETAP
+
+Next ==
+    ATAU ADA c DALAM Commands SEHINGGA Send(c)
+    ATAU ADA w DALAM Workers SEHINGGA
+            ATAU Receive(w) ATAU Check(w) ATAU Crash(w)
+            ATAU Append(w) ATAU PublishSeparate(w) ATAU Mark(w)
+            ATAU Commit(w) ATAU PublishAtomic(w)
+    ATAU Finished
+
+Spec == Init DAN SELALU [Next] ATAU STUTTERING vars
+
+-----------------------------------------------------------------------------
+\* P3: a command ID changes state at most once.
+EachCommandAppliedAtMostOnce == SEMUA c DALAM Commands BERLAKU applied[c] <= 1
+
+\* The bus publishes only committed events (also part of TypeOK).
+PublishedOnlyCommitted == published BAGIAN DARI committed
+=============================================================================

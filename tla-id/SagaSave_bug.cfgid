@@ -1,0 +1,7 @@
+SPESIFIKASI Spec
+KONSTANTA
+    Events = {"PaymentCaptured", "StockReserved"}
+    Workers = {"run1", "run2"}
+    MaxDeliveries = 2
+    SaveMode = "upsert"
+INVARIAN EveryProcessedEventReflected

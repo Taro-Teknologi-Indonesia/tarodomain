@@ -1,0 +1,121 @@
+---------------------------- MODUL SagaSave ----------------------------
+(***************************************************************************)
+(* P1: a saga transition lost to a concurrent save (README §9.1, §13.3).   *)
+(* October's model #1, rewritten in TLA-ID.                                *)
+(*                                                                         *)
+(* One RUNNING saga. Two events that continue it arrive at the same time,  *)
+(* each handled by its own run of the SagaEventHandler (§13.3):            *)
+(*   Receive = delivery + step 1, processedEvents.exists                   *)
+(*   Load    = step 2, sagaStore.load                                      *)
+(*   Save    = steps 5 and 7, saga.handle(event), then sagaStore.save      *)
+(*   Mark    = step 9, mark processed, then the consumer acks              *)
+(* The queue delivers at least once, in any order, and a run can die       *)
+(* between any two steps, losing what it held in memory. Commands are      *)
+(* left out: P2 (SagaStep) models them.                                    *)
+(*                                                                         *)
+(* SaveMode switches the save:                                             *)
+(*   "upsert"    - §9.1 as written: last writer wins.                      *)
+(*   "versioned" - the fix: save takes the version it loaded, and a        *)
+(*                 different stored version is a conflict. The run then    *)
+(*                 reloads the saga and handles the event again.           *)
+(***************************************************************************)
+MENGGUNAKAN HimpunanBilanganAsli
+
+KONSTANTA Events,         \* events that continue the saga, e.g. {"PaymentCaptured", "StockReserved"}
+          Workers,        \* handler runs that can work at the same time
+          MaxDeliveries,  \* deliveries allowed per event: at least once, bounded
+          SaveMode        \* "upsert" or "versioned"
+
+ASUMSI SaveMode DALAM {"upsert", "versioned"} DAN MaxDeliveries DALAM BilanganAsli
+
+VARIABEL deliveries,  \* deliveries[e]: times the queue handed e to a run
+         acked,       \* events acked: never delivered again
+         local,       \* local[w]: run w's in-memory state; a crash wipes it
+         saga,        \* the sagas row: [state, version]. state = the events it has absorbed
+         processed    \* processed_events for this saga
+
+vars == <<deliveries, acked, local, saga, processed>>
+
+Idle == [pc BERNILAI "idle", ev BERNILAI "none", snap BERNILAI {}, seen BERNILAI 0]
+
+TypeOK ==
+    DAN deliveries DALAM [Events KE 0..MaxDeliveries]
+    DAN acked BAGIAN DARI Events
+    DAN processed BAGIAN DARI Events
+    DAN saga.state BAGIAN DARI Events DAN saga.version DALAM BilanganAsli
+    DAN SEMUA w DALAM Workers BERLAKU local[w].pc DALAM {"idle", "received", "loaded", "saved"}
+
+Init ==
+    DAN deliveries = [e DALAM Events BERNILAI 0]
+    DAN acked      = {}
+    DAN local      = [w DALAM Workers BERNILAI Idle]
+    DAN saga       = [state BERNILAI {}, version BERNILAI 1]
+    DAN processed  = {}
+
+\* The queue hands e to idle run w: again, if e was delivered before and never acked.
+\* Step 1: an event already processed is acked and goes no further.
+Receive(w) ==
+    DAN local[w].pc = "idle"
+    DAN ADA e DALAM Events SEHINGGA
+           DAN e TIDAK DALAM acked
+           DAN deliveries[e] < MaxDeliveries
+           DAN deliveries' = [deliveries KECUALI deliveries[e] = SEKARANG + 1]
+           DAN JIKA e DALAM processed
+               MAKA acked' = acked GABUNG {e} DAN local TETAP
+               SELAINNYA local' = [local KECUALI local[w] = [Idle KECUALI Idle.pc = "received", Idle.ev = e]]
+                         DAN acked TETAP
+    DAN <<saga, processed>> TETAP
+
+\* Step 2: load the saga and remember the version read.
+Load(w) ==
+    DAN local[w].pc = "received"
+    DAN local' = [local KECUALI local[w].pc = "loaded",
+                                local[w].snap = saga.state,
+                                local[w].seen = saga.version]
+    DAN <<deliveries, acked, saga, processed>> TETAP
+
+\* Steps 5 and 7: the new state is what was loaded plus this event.
+\* A versioned save that finds another version stored conflicts, and the run
+\* goes back to step 2: it reloads the saga and handles the event again.
+Save(w) ==
+    DAN local[w].pc = "loaded"
+    DAN JIKA SaveMode = "versioned" DAN saga.version # local[w].seen
+        MAKA local' = [local KECUALI local[w].pc = "received"] DAN saga TETAP
+        SELAINNYA DAN saga' = [state BERNILAI local[w].snap GABUNG {local[w].ev},
+                               version BERNILAI saga.version + 1]
+                  DAN local' = [local KECUALI local[w].pc = "saved"]
+    DAN <<deliveries, acked, processed>> TETAP
+
+\* Step 9: mark the event processed; then the consumer acks it.
+Mark(w) ==
+    DAN local[w].pc = "saved"
+    DAN processed' = processed GABUNG {local[w].ev}
+    DAN acked' = acked GABUNG {local[w].ev}
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<deliveries, saga>> TETAP
+
+\* Run w dies mid-handler: its in-memory state is lost, and its event,
+\* not yet acked, comes back through redelivery.
+Crash(w) ==
+    DAN local[w].pc # "idle"
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<deliveries, acked, saga, processed>> TETAP
+
+\* Nothing left to do: every run is idle and no event can be delivered.
+Finished ==
+    DAN SEMUA w DALAM Workers BERLAKU local[w].pc = "idle"
+    DAN SEMUA e DALAM Events BERLAKU e DALAM acked ATAU deliveries[e] = MaxDeliveries
+    DAN vars TETAP
+
+Next ==
+    ATAU ADA w DALAM Workers SEHINGGA
+            Receive(w) ATAU Load(w) ATAU Save(w) ATAU Mark(w) ATAU Crash(w)
+    ATAU Finished
+
+Spec == Init DAN SELALU [Next] ATAU STUTTERING vars
+
+-----------------------------------------------------------------------------
+\* P1: every event marked processed is reflected in the saga. A processed event
+\* is acked and never redelivered, so if the saga lacks it, it is lost for good.
+EveryProcessedEventReflected == SEMUA e DALAM processed BERLAKU e DALAM saga.state
+=============================================================================

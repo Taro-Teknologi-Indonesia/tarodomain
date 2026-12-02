@@ -1,0 +1,167 @@
+---------------------------- MODUL SagaStep ----------------------------
+(***************************************************************************)
+(* P2: a saga step runs twice (README §2.2, §13.1, §13.3, §14.1).          *)
+(* October's model #2, rewritten in TLA-ID.                                *)
+(*                                                                         *)
+(* The SagaEventHandler (§13.3) dispatches the commands an event gives     *)
+(* BEFORE it saves the saga (step 6). A run that dies between dispatch     *)
+(* and save leaves its event unacked, so the queue delivers it again, and  *)
+(* the handler dispatches the same commands a second time. A versioned     *)
+(* save that conflicts (P1's fix) reloads and dispatches them again too.   *)
+(*   Receive  = delivery + step 1, processedEvents.exists                  *)
+(*   Load     = step 2, sagaStore.load                                     *)
+(*   Dispatch = steps 5 and 6, one command at a time                       *)
+(*   Save     = step 7, the versioned save; a conflict goes back to Load   *)
+(*   Mark     = step 9, mark processed, then the consumer acks             *)
+(* The command pipeline is idempotent on command ID (§14.1): a command     *)
+(* whose ID it has processed is not executed again. So a step that runs    *)
+(* twice is the saga handler's fault: it sent the step under a new ID.     *)
+(*                                                                         *)
+(* CommandIds switches how the handler names a command:                    *)
+(*   "uuidv7"  - §2.2 as written: a fresh UUIDv7 per dispatch.             *)
+(*   "derived" - the fix: the ID is derived from the saga type, the saga   *)
+(*               ID, the event ID and the command's index, so a            *)
+(*               redelivery or a retry makes the same IDs.                 *)
+(***************************************************************************)
+MENGGUNAKAN HimpunanBilanganAsli
+
+KONSTANTA Events,            \* events that continue the saga
+          Workers,           \* handler runs that can work at the same time
+          MaxDeliveries,     \* deliveries allowed per event: at least once, bounded
+          CommandsPerEvent,  \* commands saga.handle(event) gives for each event
+          CommandIds         \* "uuidv7" or "derived"
+
+ASUMSI CommandIds DALAM {"uuidv7", "derived"}
+       DAN MaxDeliveries DALAM BilanganAsli DAN CommandsPerEvent DALAM BilanganAsli
+
+SagaType == "Transfer"
+SagaId   == "corr-1"
+
+\* A saga step: the index-th command the saga sends for event e.
+Steps == Events KARTESIUS (0..(CommandsPerEvent - 1))
+
+VARIABEL deliveries,  \* deliveries[e]: times the queue handed e to a run
+         acked,       \* events acked: never delivered again
+         local,       \* local[w]: run w's in-memory state; a crash wipes it
+         saga,        \* the sagas row: [state, version]
+         processed,   \* processed_events for this saga
+         nextUuid,    \* the next fresh UUIDv7, as a counter
+         seenIds,     \* processed_commands: command IDs the pipeline has handled
+         runs         \* runs[s]: times saga step s took effect
+
+vars == <<deliveries, acked, local, saga, processed, nextUuid, seenIds, runs>>
+
+Idle == [pc BERNILAI "idle", ev BERNILAI "none", snap BERNILAI {}, seen BERNILAI 0, sent BERNILAI 0]
+
+\* The ID the handler gives the command for step <<e, i>>.
+CommandId(e, i) ==
+    JIKA CommandIds = "derived"
+    MAKA <<SagaType, SagaId, e, i>>
+    SELAINNYA <<"uuidv7", nextUuid>>
+
+TypeOK ==
+    DAN deliveries DALAM [Events KE 0..MaxDeliveries]
+    DAN acked BAGIAN DARI Events
+    DAN processed BAGIAN DARI Events
+    DAN saga.state BAGIAN DARI Events DAN saga.version DALAM BilanganAsli
+    DAN nextUuid DALAM BilanganAsli
+    DAN runs DALAM [Steps KE BilanganAsli]
+    DAN SEMUA w DALAM Workers BERLAKU
+           local[w].pc DALAM {"idle", "received", "loaded", "dispatched", "saved"}
+
+Init ==
+    DAN deliveries = [e DALAM Events BERNILAI 0]
+    DAN acked      = {}
+    DAN local      = [w DALAM Workers BERNILAI Idle]
+    DAN saga       = [state BERNILAI {}, version BERNILAI 1]
+    DAN processed  = {}
+    DAN nextUuid   = 0
+    DAN seenIds    = {}
+    DAN runs       = [s DALAM Steps BERNILAI 0]
+
+\* The queue hands e to idle run w. Step 1: an event already processed is
+\* acked and goes no further.
+Receive(w) ==
+    DAN local[w].pc = "idle"
+    DAN ADA e DALAM Events SEHINGGA
+           DAN e TIDAK DALAM acked
+           DAN deliveries[e] < MaxDeliveries
+           DAN deliveries' = [deliveries KECUALI deliveries[e] = SEKARANG + 1]
+           DAN JIKA e DALAM processed
+               MAKA acked' = acked GABUNG {e} DAN local TETAP
+               SELAINNYA local' = [local KECUALI local[w] = [Idle KECUALI Idle.pc = "received", Idle.ev = e]]
+                         DAN acked TETAP
+    DAN <<saga, processed, nextUuid, seenIds, runs>> TETAP
+
+\* Step 2: load the saga and remember the version read.
+Load(w) ==
+    DAN local[w].pc = "received"
+    DAN local' = [local KECUALI local[w].pc = "loaded",
+                                local[w].snap = saga.state,
+                                local[w].seen = saga.version,
+                                local[w].sent = 0]
+    DAN <<deliveries, acked, saga, processed, nextUuid, seenIds, runs>> TETAP
+
+\* Steps 5 and 6: send the next command. The pipeline executes it unless it
+\* has processed its ID before; executing it records the ID, in one write.
+Dispatch(w) ==
+    DAN local[w].pc = "loaded"
+    DAN MISALKAN e  == local[w].ev
+                 i  == local[w].sent
+                 id == CommandId(e, i)
+        HASILNYA
+           DAN JIKA id DALAM seenIds
+               MAKA <<seenIds, runs>> TETAP
+               SELAINNYA DAN seenIds' = seenIds GABUNG {id}
+                         DAN runs' = [runs KECUALI runs[<<e, i>>] = SEKARANG + 1]
+           DAN nextUuid' = JIKA CommandIds = "uuidv7" MAKA nextUuid + 1 SELAINNYA nextUuid
+           DAN local' = [local KECUALI local[w].sent = i + 1,
+                                       local[w].pc = JIKA i + 1 = CommandsPerEvent
+                                                     MAKA "dispatched" SELAINNYA "loaded"]
+    DAN <<deliveries, acked, saga, processed>> TETAP
+
+\* Step 7: the versioned save. A conflict sends the run back to step 2.
+Save(w) ==
+    DAN local[w].pc = "dispatched"
+    DAN JIKA saga.version # local[w].seen
+        MAKA local' = [local KECUALI local[w].pc = "received"] DAN saga TETAP
+        SELAINNYA DAN saga' = [state BERNILAI local[w].snap GABUNG {local[w].ev},
+                               version BERNILAI saga.version + 1]
+                  DAN local' = [local KECUALI local[w].pc = "saved"]
+    DAN <<deliveries, acked, processed, nextUuid, seenIds, runs>> TETAP
+
+\* Step 9: mark the event processed; then the consumer acks it.
+Mark(w) ==
+    DAN local[w].pc = "saved"
+    DAN processed' = processed GABUNG {local[w].ev}
+    DAN acked' = acked GABUNG {local[w].ev}
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<deliveries, saga, nextUuid, seenIds, runs>> TETAP
+
+\* Run w dies mid-handler: its in-memory state is lost, and its event,
+\* not yet acked, comes back through redelivery.
+Crash(w) ==
+    DAN local[w].pc # "idle"
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<deliveries, acked, saga, processed, nextUuid, seenIds, runs>> TETAP
+
+\* Nothing left to do: every run is idle and no event can be delivered.
+Finished ==
+    DAN SEMUA w DALAM Workers BERLAKU local[w].pc = "idle"
+    DAN SEMUA e DALAM Events BERLAKU e DALAM acked ATAU deliveries[e] = MaxDeliveries
+    DAN vars TETAP
+
+Next ==
+    ATAU ADA w DALAM Workers SEHINGGA
+            Receive(w) ATAU Load(w) ATAU Dispatch(w) ATAU Save(w) ATAU Mark(w) ATAU Crash(w)
+    ATAU Finished
+
+Spec == Init DAN SELALU [Next] ATAU STUTTERING vars
+
+-----------------------------------------------------------------------------
+\* P2: each saga step runs at most once.
+EachStepRunsAtMostOnce == SEMUA s DALAM Steps BERLAKU runs[s] <= 1
+
+\* P1 still holds alongside P2's fix: the two fixes do not undo each other.
+EveryProcessedEventReflected == SEMUA e DALAM processed BERLAKU e DALAM saga.state
+=============================================================================

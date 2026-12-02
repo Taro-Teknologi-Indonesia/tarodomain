@@ -1,0 +1,6 @@
+SPESIFIKASI Spec
+KONSTANTA
+    Writers = {"slowCommand", "fastCommand", "thirdCommand"}
+    CursorBy = "position"
+INVARIAN TypeOK
+PROPERTI EveryCommittedEventDelivered

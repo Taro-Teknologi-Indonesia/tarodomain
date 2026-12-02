@@ -1,0 +1,104 @@
+----------------------------- MODUL Cursor -----------------------------
+(***************************************************************************)
+(* P4: an event stranded behind the catch-up cursor (README §2.1, §18.1,   *)
+(* §18.3, §24.3). October's model #5, rewritten in TLA-ID.                 *)
+(*                                                                         *)
+(* Writers append one event each, to different streams, so optimistic      *)
+(* concurrency never orders them. An event gets its UUIDv7 ID when it is   *)
+(* raised (§2.1), and its append commits later, so two writers can take    *)
+(* IDs in one order and commit in the other. The CronDispatcher (§18.3)    *)
+(* loads the committed events after the cursor, delivers them and moves    *)
+(* the cursor to the last one. Here cron is the only delivery path: the    *)
+(* queue enqueue failed, the case cron exists for (§11.2).                 *)
+(*                                                                         *)
+(* CursorBy switches what the cursor and loadAll compare:                  *)
+(*   "eventId"  - §18.1 and §24.3 as written: lastSeen is an event ID and  *)
+(*                loadAll reads event_id > lastSeen. An event that commits *)
+(*                after a later ID was delivered is behind the cursor.     *)
+(*   "position" - the fix: every event gets a position in commit order,    *)
+(*                assigned when its append commits, and the cursor reads   *)
+(*                positions.                                               *)
+(***************************************************************************)
+MENGGUNAKAN HimpunanBilanganAsli
+
+KONSTANTA Writers,   \* commands that each append one event, e.g. {"slowCommand", "fastCommand"}
+          CursorBy   \* "eventId" or "position"
+
+ASUMSI CursorBy DALAM {"eventId", "position"}
+
+VARIABEL local,      \* local[w]: writer w's event before its append commits
+         clock,      \* the next UUIDv7, as a counter: IDs are taken when events are raised
+         nextPos,    \* the next position, assigned when an append commits
+         log,        \* committed events: [w, id, pos]
+         cursor,     \* the subscription's lastSeen (0 = none yet)
+         delivered   \* writers whose event the subscription delivered
+
+vars == <<local, clock, nextPos, log, cursor, delivered>>
+
+Key(e) == JIKA CursorBy = "position" MAKA e.pos SELAINNYA e.id
+
+Max(S) == PILIH x DALAM S SEHINGGA SEMUA y DALAM S BERLAKU y <= x
+
+Written == {e.w UNTUK e DALAM log}
+
+\* What loadAll(lastSeen, batch) returns: the committed events after the cursor.
+Batch == {e DALAM log SEHINGGA Key(e) > cursor}
+
+TypeOK ==
+    DAN SEMUA w DALAM Writers BERLAKU local[w].pc DALAM {"idle", "raised", "done"}
+    DAN clock DALAM BilanganAsli DAN nextPos DALAM BilanganAsli
+    DAN cursor DALAM BilanganAsli
+    DAN delivered BAGIAN DARI Written
+
+Init ==
+    DAN local     = [w DALAM Writers BERNILAI [pc BERNILAI "idle", id BERNILAI 0]]
+    DAN clock     = 1
+    DAN nextPos   = 1
+    DAN log       = {}
+    DAN cursor    = 0
+    DAN delivered = {}
+
+\* aggregate.raise(): the event and its UUIDv7 ID are created.
+Raise(w) ==
+    DAN local[w].pc = "idle"
+    DAN local' = [local KECUALI local[w] = [pc BERNILAI "raised", id BERNILAI clock]]
+    DAN clock' = clock + 1
+    DAN <<nextPos, log, cursor, delivered>> TETAP
+
+\* appendToStream commits; the position is assigned as it commits.
+Commit(w) ==
+    DAN local[w].pc = "raised"
+    DAN log' = log GABUNG {[w BERNILAI w, id BERNILAI local[w].id, pos BERNILAI nextPos]}
+    DAN nextPos' = nextPos + 1
+    DAN local' = [local KECUALI local[w].pc = "done"]
+    DAN <<clock, cursor, delivered>> TETAP
+
+\* One CronDispatcher run: loadAll after the cursor, deliver, move the cursor.
+CronPass ==
+    DAN Batch # {}
+    DAN delivered' = delivered GABUNG {e.w UNTUK e DALAM Batch}
+    DAN cursor' = Max({Key(e) UNTUK e DALAM Batch})
+    DAN <<local, clock, nextPos, log>> TETAP
+
+\* Nothing left to do: every writer committed and cron has nothing to load.
+Finished ==
+    DAN SEMUA w DALAM Writers BERLAKU local[w].pc = "done"
+    DAN Batch = {}
+    DAN vars TETAP
+
+Next ==
+    ATAU ADA w DALAM Writers SEHINGGA Raise(w) ATAU Commit(w)
+    ATAU CronPass
+    ATAU Finished
+
+\* Writers finish their commands, and cron keeps running.
+Spec ==
+    DAN Init DAN SELALU [Next] ATAU STUTTERING vars
+    DAN SEMUA w DALAM Writers BERLAKU ADIL_LEMAH TERHADAP vars (Raise(w) ATAU Commit(w))
+    DAN ADIL_LEMAH TERHADAP vars (CronPass)
+
+-----------------------------------------------------------------------------
+\* P4: every committed event is eventually delivered.
+EveryCommittedEventDelivered ==
+    SEMUA w DALAM Writers BERLAKU (w DALAM Written) MENUJU (w DALAM delivered)
+=============================================================================

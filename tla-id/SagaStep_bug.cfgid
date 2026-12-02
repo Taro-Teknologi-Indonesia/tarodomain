@@ -1,0 +1,8 @@
+SPESIFIKASI Spec
+KONSTANTA
+    Events = {"PaymentCaptured", "StockReserved"}
+    Workers = {"run1"}
+    MaxDeliveries = 2
+    CommandsPerEvent = 2
+    CommandIds = "uuidv7"
+INVARIAN EachStepRunsAtMostOnce

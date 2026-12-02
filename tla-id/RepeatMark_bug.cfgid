@@ -1,0 +1,7 @@
+SPESIFIKASI Spec
+KONSTANTA
+    Commands = {"deposit-1"}
+    Workers = {"w1"}
+    MaxSends = 2
+    Writes = "separate"
+INVARIAN EachCommandAppliedAtMostOnce

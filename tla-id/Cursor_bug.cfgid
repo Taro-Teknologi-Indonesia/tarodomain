@@ -1,0 +1,5 @@
+SPESIFIKASI Spec
+KONSTANTA
+    Writers = {"slowCommand", "fastCommand"}
+    CursorBy = "eventId"
+PROPERTI EveryCommittedEventDelivered

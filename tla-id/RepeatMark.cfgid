@@ -1,0 +1,9 @@
+SPESIFIKASI Spec
+KONSTANTA
+    Commands = {"deposit-1"}
+    Workers = {"w1", "w2"}
+    MaxSends = 3
+    Writes = "atomic"
+INVARIAN TypeOK
+INVARIAN EachCommandAppliedAtMostOnce
+INVARIAN PublishedOnlyCommitted
