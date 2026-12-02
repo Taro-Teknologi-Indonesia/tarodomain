@@ -1,0 +1,142 @@
+# TLA-ID models
+
+These are the TLA+ models behind the fixes in the tarodomain spec. They are written in
+[TLA-ID](https://github.com/Taro-Teknologi-Indonesia/start-tla), which is TLA+ with Indonesian keywords
+(`DAN`, `ATAU`, `SEMUA x DALAM S BERLAKU ...`). The TLA-ID compiler swaps each keyword for its TLA+ token
+without moving any line, runs SANY and TLC, and prints TLC's report in Indonesian, with line numbers
+that point at the `.tlaid` file.
+
+## Requirements
+
+- Java 11+ (`java -version`). On macOS: `brew install --cask temurin`
+- Python 3.8+
+- `make`, `curl` and `shasum`
+
+`make cek` downloads the rest into `tools/`, which git ignores.
+
+## The naming rule
+
+A model `X` is `X.tlaid` plus one or two configs:
+
+| File | Must |
+| --- | --- |
+| `X.tlaid` | the model |
+| `X.cfgid` | **pass**: TLC finds no error. Every model has one. |
+| `X_bug.cfgid` | **find a counterexample**: TLC reports an invariant, property or assert violated. Optional. |
+
+A `_bug` config usually sets a constant that switches the model back to the behaviour the spec had
+before the fix. Each `_bug` counterexample is the problem; the passing config is the fix.
+
+`X_bug.cfgid` checks only the property the bug breaks, so any counterexample it finds is that bug,
+not a slip such as a `TypeOK` violation. `X.cfgid` checks everything: `TypeOK` and every property.
+
+`make cek` fails when any of these holds:
+- `X.cfgid` finds an error.
+- `X_bug.cfgid` finds no counterexample, which means the model no longer shows the bug.
+- Either config stops TLC some other way (a parse error, a deadlock, a bad config).
+- A config has no model of its name.
+- A model has no `X.cfgid`.
+
+Configs are `.cfgid`, TLA-ID's config format (`SPESIFIKASI`, `KONSTANTA`, `INVARIAN`, `PROPERTI`).
+The compiler turns `X.cfgid` into `X.cfg` for TLC.
+
+## Writing a model
+
+- **Self-contained.** A model declares everything it uses, in one file. The compiler builds one folder,
+  and every `.tlaid` here is a model with its own config, so there are no shared modules.
+- **One action per atomic unit.** Writes the spec commits together (one transaction, one D1 batch) go
+  in one action. Every other step is its own action, so a crash or another run can fall between them.
+- **In-memory state lives in `local[w]`**, with `pc` naming the step. A crash resets `local[w]` and
+  nothing else, so durable state lives in its own variables.
+- **Delivery is at least once, in any order, bounded** by `MaxDeliveries`.
+- **A `Finished` action** stutters once every run is idle and nothing can be delivered. TLC still
+  reports a real deadlock, a run stuck mid-handler, as an error.
+- **Fixes are constants**, so one model is both the spec as written (`_bug`) and the spec with the fix.
+- **Bounds stay small**: two runs, two events, `MaxDeliveries` of 2. Interleaving bugs show up early.
+
+## Running
+
+```sh
+cd tla-id
+make cek                        # every model, both configs
+make cek MODEL=SagaSave         # one model: SagaSave.cfgid, then SagaSave_bug.cfgid
+make cek MODEL="SagaSave Cursor"
+make urai MODEL=SagaSave        # parse only (SANY), no model checking
+make help                       # all targets and variables
+```
+
+Each run prints one line per config:
+
+```
+ok   SagaSave: no error (1234 distinct states)
+ok   SagaSave_bug: counterexample found (TLC exit 12, trace in .out/SagaSave_bug.log)
+```
+
+TLC's full report for each config is kept in `.out/<config>.log`. When a config fails its
+expectation, `make cek` prints that report too.
+
+By default TLC runs with one worker and a fixed fingerprint function (`WORKERS=1`,
+`TLC_FLAGS="-fp 1"`), so a counterexample is the same, step for step, on every run and every machine.
+Raise `WORKERS` for a large model, for example `make cek MODEL=X WORKERS=auto`. The trace may then differ
+from run to run.
+
+`.tlaid-out/` holds the plain TLA+ the compiler generated (`X.tla`, `X.cfg`). Anyone can read it
+without knowing TLA-ID, and the TLA+ VS Code extension opens it.
+
+## Reading a counterexample
+
+Take `.out/X_bug.log`. The lines that matter:
+
+```
+Kesalahan: Invarian EveryEventReflected dilanggar.
+Kesalahan: Perilaku sampai titik ini adalah:
+Keadaan 1: <Predikat awal>
+DAN saga = [version BERNILAI 1, handled BERNILAI {}]
+DAN ...
+
+Keadaan 2: <Load baris 42, kolom 5 sampai baris 44, kolom 30, modul SagaSave>
+DAN ...
+```
+
+| TLC prints | Meaning |
+| --- | --- |
+| `Kesalahan: Invarian N dilanggar.` | Invariant `N` is false in the last state of the trace. |
+| `Kesalahan: Properti temporal dilanggar.` | A temporal property (`PROPERTI`) fails. The trace ends in a loop. |
+| `Kesalahan: Perilaku sampai titik ini adalah:` / `... contoh penyangkal:` | The trace follows: the shortest behaviour that reaches the violation. |
+| `Keadaan 1: <Predikat awal>` | State 1, which satisfies `Init`. |
+| `Keadaan n: <A baris L, kolom C sampai ... modul M>` | State `n`, reached by taking action `A`, defined at that line and column of `M.tlaid`. |
+| `Kembali ke keadaan k: <A ...>` | Liveness only: action `A` leads back to state `k`, so the behaviour can repeat forever without satisfying the property. |
+| `DAN v = ...` | The value of variable `v` in that state. Values print in TLA-ID: `BENAR` / `SALAH` are TRUE / FALSE, and `BERNILAI` is `\|->` in a record. |
+
+To read one, go state by state. Name each step's action, and note which variable it changed.
+The action names in a model are chosen to read as the system's steps (`Load`, `Handle`, `Save`,
+`Crash`, `Redeliver`). The trace is then the test script: who did what, in what order, and
+where the crash or the late commit falls. The replay cases in `cases/replay/` are these traces written as test steps.
+
+`make cek` reports in Indonesian. For the original English messages, check the generated TLA+ directly,
+from `tla-id/`:
+
+```sh
+make cek MODEL=X       # first, to generate .tlaid-out/X.tla and X_bug.cfg
+cd .tlaid-out && java -cp ../tools/tla2tools-1.7.4.jar tlc2.TLC -workers 1 -fp 1 -config X_bug.cfg X.tla
+```
+
+Line numbers are the same in both files, because the compiler keeps every line in place.
+
+## Toolchain pins
+
+The Makefile pins both tools by version and sha256, and a download whose hash differs is rejected:
+
+| Tool | Pin |
+| --- | --- |
+| TLA-ID compiler (`tlaid/tlaid.py`) | start-tla commit `8446ce1101a39797f23abc3fdb71e855ea04dcc0` |
+| TLC (`tla2tools.jar`) | v1.7.4 |
+
+TLC v1.7.4 is the last stable TLA+ release. The `v1.8.0` release is a pre-release whose jar is
+re-uploaded in place, so the same URL serves different builds over time. To move a pin, change
+`TLAID_REV` and `TLAID_SHA256` (or `TLC_VERSION` and `TLC_SHA256`) together in the Makefile.
+
+## CI
+
+`.github/workflows/tla-id.yml` runs `make cek` on every push and pull request. When it fails, the
+logs in `.out/` are uploaded as the `tla-id-logs` artifact of the run.

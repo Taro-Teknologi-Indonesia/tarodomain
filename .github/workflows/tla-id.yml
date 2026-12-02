@@ -1,0 +1,37 @@
+name: tla-id
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  cek:
+    name: make cek
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # The tools are pinned by version and sha256 in the Makefile, so the Makefile is the cache key.
+      - uses: actions/cache@v4
+        with:
+          path: tla-id/tools
+          key: tla-id-tools-${{ hashFiles('tla-id/Makefile') }}
+
+      - run: make -C tla-id cek
+
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tla-id-logs
+          path: tla-id/.out/
+          if-no-files-found: ignore
