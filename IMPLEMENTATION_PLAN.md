@@ -30,12 +30,13 @@ Files: tla-id/Cursor.tlaid, tla-id/Cursor.cfgid, tla-id/Cursor_bug.cfgid
 [x] _bug (cursor by event ID) strands an event (P4)
 [x] The fixed config (positions in commit order) passes "every committed event is eventually delivered" (P4)
 Step S1.6 · P7 model: compensation (#3)
-Files: tla-id/Compensation.tlaid, tla-id/Compensation.cfgid, tla-id/README.md
-[ ] Model compensation with a crash allowed anywhere: the stack is stored as names, and steps are popped and saved one at a time
-[ ] Check: every finished step is compensated exactly once, in reverse order, and a crash mid-compensation resumes without repeating a step (P7)
-[ ] README gets a Findings section: one row per counterexample, with its ID, model, _bug config, the invariant it breaks, and its status. It starts with P1–P5 against the models of Steps S1.2–S1.5
-[ ] A counterexample here takes the next ID (P8, P9 …): a _bug config that reproduces it, a row in Findings, and the same row in the Problems to fix table on this doc's main tab
-[ ] Each new ID also gets a spec-text step in Phase S2 and a box in each port's plan, as P1–P6 have
+Files: tla-id/Compensation.tlaid, tla-id/Compensation.cfgid, tla-id/Compensation_bug.cfgid, tla-id/Compensation_bug_ids.cfgid, tla-id/Compensation_bug_early.cfgid, tla-id/Compensation_bug_mark.cfgid, tla-id/cek.sh, tla-id/README.md
+[x] Model compensation with a crash allowed anywhere: the stack is stored as names, and steps are popped and saved one at a time
+[x] Check: every finished step is compensated exactly once, in reverse order, and a crash mid-compensation resumes without repeating a step (P7)
+[x] README gets a Findings section: one row per counterexample, with its ID, model, _bug config, the invariant it breaks, and its status. It starts with P1–P5 against the models of Steps S1.2–S1.5
+[x] Naming rule: a model may have several bug configs, X_bug.cfgid and X_bug_<name>.cfgid, each of which must find a counterexample
+[x] A counterexample here takes the next ID (P8, P9 …): a _bug config that reproduces it, a row in Findings, and the same row in the Problems to fix table on this doc's main tab
+[x] Each new ID also gets a spec-text step in Phase S2 and a box in each port's plan, as P1–P6 have
 Step S1.7 · P7 model: timeouts (#4)
 Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/README.md
 [ ] Model the timeout scheduler racing a late event for the same saga, and two scheduler runs overlapping after a lease expires
@@ -83,6 +84,20 @@ Files: README.md, CHANGELOG.md
 [ ] §24.2: the PostgreSQL provider (Sequencer, leases in tarodomain_locks, a wake-up bus) beside D1 and local
 [ ] §24.4, §26.2 and §27.3: DynamoDB and Lambda move to an appendix marked "not maintained". DynamoDB has no global commit order, so P4 has no clean fix there
 [ ] §26.4 (new): container entry points. One image with a role (api, worker or migrate), GET /health, and SQS FIFO as the wake-up bus with one message group per correlation ID
+Step S2.8 · P7, P8: a stored compensation stack
+Files: README.md, CHANGELOG.md
+[ ] §13.5 and §17.1: the stack is saved with the saga, as step names, oldest first; each name maps to its factory, which is called at compensation time. Remove "NOT persisted — runtime only" (P7)
+[ ] §9.2: SagaRecord carries the stack (P7). Decide whether it is its own column (then Step S3.1's 0002 adds it) or part of the stored state
+[ ] §13.5: compensateWhen pops one entry, dispatches its commands and saves the saga, then the next; once the stack is empty the saga is FAILED, in the same versioned save (P7)
+[ ] §2.2 and §13.1: a compensating command's ID is derived from the saga type, the saga ID, the entry's position in the stack, its step name and the command's index, not from the event being handled (P8)
+Step S2.9 · P9: an early event is retried
+Files: README.md, CHANGELOG.md
+[ ] §13.3: the handler checks that an event follows the step the saga last saved. An event whose step comes after the next one, or a failure before the saga has saved the step before it, is early: a retryable error, left unacked, so the queue delivers it again (P9)
+[ ] §9.2 and §13.1: currentStep identifies the step the saga last saved, so the handler can make that check (P9)
+Step S2.10 · P10: saga save and mark in one write
+Files: README.md, CHANGELOG.md
+[ ] §13.3 and §14.2: the save that finishes an event and its processed_events mark are one write (a transaction, or one D1 batch), using the unit of work of Step S2.3. The mark's key rejects the write when another run has already marked the event, and the run acks it as a repeat (P10)
+[ ] Steps 7–9 of §13.3 become one step; complete and fail are part of that write
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
