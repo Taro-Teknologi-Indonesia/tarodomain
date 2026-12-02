@@ -1,0 +1,321 @@
+-------------------------- MODUL Compensation --------------------------
+(***************************************************************************)
+(* P7: compensation (README §13.1, §13.2, §13.3, §13.5, §17.1).            *)
+(* October's model #3, rewritten in TLA-ID.                                *)
+(*                                                                         *)
+(* A saga runs its steps in order. The saga dispatches step i's command;   *)
+(* the command succeeds (event Done(i)) or fails (event Failed(i)). Each   *)
+(* continueWhen handler registers the compensation of the step it saw      *)
+(* finish (§17.1), and compensateWhen pops the stack and dispatches the    *)
+(* compensating commands, latest step first. The SagaEventHandler (§13.3)  *)
+(* loads the saga, handles the event, dispatches, saves (versioned, P1's   *)
+(* fix), and marks the event processed; a run can die between any two of   *)
+(* these, and the queue delivers again what was not acked. Commands carry  *)
+(* derived IDs (P2's fix) and the pipeline executes an ID once (§14.1).    *)
+(*   Receive    = delivery + step 1, processedEvents.exists                *)
+(*   Load       = steps 2-5: load, and saga.handle in memory               *)
+(*   Forward    = step 6 for Done(i): dispatch step i+1's command          *)
+(*   Compensate = step 6 for Failed(i): dispatch one compensation          *)
+(*   Save       = step 7, versioned; a conflict goes back to Load. Once    *)
+(*                the stack is empty it is also step 8, sagaStore.fail     *)
+(*   Mark       = step 9, mark processed, then the consumer acks           *)
+(* Once compensation ends the saga is FAILED, a terminal status; an event  *)
+(* for a terminal saga is acked without being handled (§13.1 step 1).      *)
+(*                                                                         *)
+(* Stack: where the compensation stack lives.                              *)
+(*   "memory" - §13.5 and §17.1 as written: runtime only, rebuilt on       *)
+(*              replay. A saga loaded from the store has an empty stack.   *)
+(*   "stored" - the fix: the stack is saved with the saga, as step names.  *)
+(*              A name maps to its factory at compensation time.           *)
+(* Pop: how compensateWhen takes the stack.                                *)
+(*   "all"    - §13.5 getCompensationCommands: pop every entry, dispatch   *)
+(*              them all, save once.                                       *)
+(*   "one"    - the fix: pop the top, dispatch it, save, repeat.           *)
+(* CompIds: the ID of a compensating command.                              *)
+(*   "index"  - P2's rule: the event ID and the command's index among the  *)
+(*              commands this handling of the event has sent.              *)
+(*   "entry"  - derived from the saga, the entry's position in the stack   *)
+(*              and its step name: the same entry always has the same ID.  *)
+(* Early: what the handler does with an event that comes before the saga   *)
+(* has saved the step that caused it. Step 6 dispatches step i+1's         *)
+(* command before step 7 saves step i, so step i+1's event can arrive      *)
+(* first. The saga record keeps step: the last step whose Done it saved.   *)
+(*   "handle" - §13.3 as written: handle it on the saga as loaded.         *)
+(*   "retry"  - the fix: an event for a step after step + 1 is early: a    *)
+(*              retryable error, left unacked, so the queue delivers it    *)
+(*              again.                                                     *)
+(* MarkWrite: how step 9 commits.                                          *)
+(*   "separate" - §13.3 as written: save, then mark. A crash between them  *)
+(*                redelivers an event the saved saga already reflects.     *)
+(*   "atomic"   - the fix: the save that finishes an event and its         *)
+(*                processed_events mark are one write.                     *)
+(***************************************************************************)
+MENGGUNAKAN HimpunanBilanganAsli, Barisan
+
+KONSTANTA NSteps,         \* steps in the saga: 1..NSteps
+          Workers,        \* handler runs that can work at the same time
+          MaxDeliveries,  \* deliveries allowed per event: at least once, bounded
+          Stack,          \* "memory" or "stored"
+          Pop,            \* "all" or "one"
+          CompIds,        \* "index" or "entry"
+          Early,          \* "handle" or "retry"
+          MarkWrite       \* "separate" or "atomic"
+
+ASUMSI DAN Stack DALAM {"memory", "stored"} DAN Pop DALAM {"all", "one"}
+       DAN CompIds DALAM {"index", "entry"} DAN Early DALAM {"handle", "retry"}
+       DAN MarkWrite DALAM {"separate", "atomic"}
+       DAN NSteps DALAM BilanganAsli DAN MaxDeliveries DALAM BilanganAsli
+
+SagaType == "Transfer"
+SagaId   == "corr-1"
+StepIds  == 1..NSteps
+
+Done(i)   == <<"Done", i>>
+Failed(i) == <<"Failed", i>>
+Events    == {Done(i) UNTUK i DALAM StepIds} GABUNG {Failed(i) UNTUK i DALAM StepIds}
+
+VARIABEL occurred,    \* events that happened, in the order they happened
+         sent,        \* the last step whose forward command the saga dispatched
+         deliveries,  \* deliveries[e]: times the queue handed e to a run
+         acked,       \* events acked: never delivered again
+         local,       \* local[w]: run w's in-memory state; a crash wipes it
+         saga,        \* the sagas row: [status, step, stack, version]
+         processed,   \* processed_events for this saga
+         seenIds,     \* processed_commands: command IDs the pipeline has executed
+         comps,       \* comps[i]: times step i's compensation took effect
+         compLog      \* the steps compensated, in the order their compensation ran
+
+vars == <<occurred, sent, deliveries, acked, local, saga, processed, seenIds, comps, compLog>>
+
+Range(s) == {s[k] UNTUK k DALAM 1..Panjang(s)}
+
+\* Steps whose command succeeded: the steps compensation must undo.
+Finished == {i DALAM StepIds SEHINGGA Done(i) DALAM Range(occurred)}
+
+NoSaga == [status BERNILAI "RUNNING", step BERNILAI 0, stack BERNILAI <<>>, version BERNILAI 1]
+
+Idle == [pc BERNILAI "idle", ev BERNILAI <<"none", 0>>, snap BERNILAI NoSaga, seen BERNILAI 0,
+         n BERNILAI 0, todo BERNILAI <<>>]
+
+Reverse(s) == [k DALAM 1..Panjang(s) BERNILAI s[Panjang(s) + 1 - k]]
+
+\* What the saga row keeps of the stack.
+Stored(stack) == JIKA Stack = "stored" MAKA stack SELAINNYA <<>>
+
+\* The ID of the compensating command for the entry at position depth, step s.
+CompId(w, depth, s) ==
+    JIKA CompIds = "index"
+    MAKA <<SagaType, local[w].ev, local[w].n>>
+    SELAINNYA <<SagaType, SagaId, "compensate", depth, s>>
+
+TypeOK ==
+    DAN Range(occurred) BAGIAN DARI Events
+    DAN sent DALAM StepIds
+    DAN deliveries DALAM [Events KE 0..MaxDeliveries]
+    DAN acked BAGIAN DARI Range(occurred)
+    DAN processed BAGIAN DARI Range(occurred)
+    DAN saga.status DALAM {"RUNNING", "COMPENSATING", "FAILED"}
+    DAN saga.step DALAM 0..NSteps DAN saga.stack DALAM Barisan(StepIds)
+    DAN saga.version DALAM BilanganAsli
+    DAN comps DALAM [StepIds KE BilanganAsli]
+    DAN compLog DALAM Barisan(StepIds)
+    DAN SEMUA w DALAM Workers BERLAKU
+           local[w].pc DALAM {"idle", "received", "handled", "dispatched", "compensating",
+                              "popped", "emptied", "done"}
+
+Init ==
+    DAN occurred   = <<>>
+    DAN sent       = 1                          \* startsWhen dispatched step 1's command
+    DAN deliveries = [e DALAM Events BERNILAI 0]
+    DAN acked      = {}
+    DAN local      = [w DALAM Workers BERNILAI Idle]
+    DAN saga       = NoSaga
+    DAN processed  = {}
+    DAN seenIds    = {}
+    DAN comps      = [i DALAM StepIds BERNILAI 0]
+    DAN compLog    = <<>>
+
+\* The command for the last step dispatched finishes: it succeeds or fails.
+\* Each step's command finishes once; nothing happens after a failure.
+Occur ==
+    DAN Done(sent) TIDAK DALAM Range(occurred)
+    DAN Failed(sent) TIDAK DALAM Range(occurred)
+    DAN ADA e DALAM {Done(sent), Failed(sent)} SEHINGGA occurred' = TambahBuntut(occurred, e)
+    DAN <<sent, deliveries, acked, local, saga, processed, seenIds, comps, compLog>> TETAP
+
+\* The queue hands e to idle run w. Step 1: an event already processed is
+\* acked and goes no further.
+Receive(w) ==
+    DAN local[w].pc = "idle"
+    DAN ADA e DALAM Range(occurred) SEHINGGA
+           DAN e TIDAK DALAM acked
+           DAN deliveries[e] < MaxDeliveries
+           DAN deliveries' = [deliveries KECUALI deliveries[e] = SEKARANG + 1]
+           DAN JIKA e DALAM processed
+               MAKA acked' = acked GABUNG {e} DAN local TETAP
+               SELAINNYA local' = [local KECUALI local[w] = [Idle KECUALI Idle.pc = "received", Idle.ev = e]]
+                         DAN acked TETAP
+    DAN <<occurred, sent, saga, processed, seenIds, comps, compLog>> TETAP
+
+\* Steps 2-5: load the saga, then saga.handle(event) in memory.
+\*   Done(i):   continueWhen registers step i's compensation.
+\*   Failed(i): compensateWhen turns the saga COMPENSATING. With Pop "all"
+\*              it pops the whole stack into the list to dispatch.
+Load(w) ==
+    DAN local[w].pc = "received"
+    DAN MISALKAN e    == local[w].ev
+                 i    == e[2]
+                 s    == saga
+                 base == [local[w] KECUALI !.snap = s, !.seen = s.version, !.n = 0, !.todo = <<>>]
+                 \* Early "retry": the saga hasn't saved the step before this one.
+                 early == Early = "retry" DAN s.status = "RUNNING" DAN i > s.step + 1
+        HASILNYA
+        KONDISI s.status = "FAILED"                  \* terminal saga: just mark
+                 HASILNYA local' = [local KECUALI local[w] = [base KECUALI !.pc = "done"]]
+           ATAU early                                \* not ready for it: leave it unacked
+                 HASILNYA local' = [local KECUALI local[w] = Idle]
+           ATAU e[1] = "Done"
+                 HASILNYA local' = [local KECUALI local[w] =
+                              [base KECUALI !.pc = "handled",
+                                            !.snap = [s KECUALI !.step = i,
+                                                                !.stack = TambahBuntut(s.stack, i)]]]
+           ATAU Pop = "all"
+                 HASILNYA local' = [local KECUALI local[w] =
+                              [base KECUALI !.pc = "compensating",
+                                            !.todo = Reverse(s.stack),
+                                            !.snap = [s KECUALI !.status = "COMPENSATING", !.stack = <<>>]]]
+           ATAU LAINNYA
+                 HASILNYA local' = [local KECUALI local[w] =
+                              [base KECUALI !.pc = "compensating",
+                                            !.snap = [s KECUALI !.status = "COMPENSATING"]]]
+    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, compLog>> TETAP
+
+\* Step 6 for Done(i): dispatch the next step's command (derived ID, so a
+\* second dispatch is a duplicate the pipeline ignores).
+Forward(w) ==
+    DAN local[w].pc = "handled"
+    DAN MISALKAN i == local[w].ev[2]
+        HASILNYA sent' = JIKA i < NSteps DAN i + 1 > sent MAKA i + 1 SELAINNYA sent
+    DAN local' = [local KECUALI local[w].pc = "dispatched"]
+    DAN <<occurred, deliveries, acked, saga, processed, seenIds, comps, compLog>> TETAP
+
+\* The pipeline executes the compensating command for step s, unless it has
+\* executed that command ID before.
+Execute(id, s) ==
+    JIKA id DALAM seenIds
+    MAKA <<seenIds, comps, compLog>> TETAP
+    SELAINNYA DAN seenIds' = seenIds GABUNG {id}
+              DAN comps' = [comps KECUALI ![s] = SEKARANG + 1]
+              DAN compLog' = TambahBuntut(compLog, s)
+
+\* Step 6 for Failed(i): dispatch one compensation.
+\*   Pop "all": the next one in the popped list.
+\*   Pop "one": pop the top of the stack; Save stores the shorter stack.
+Compensate(w) ==
+    DAN local[w].pc = "compensating"
+    DAN MISALKAN l == local[w]
+        HASILNYA
+        JIKA Pop = "all"
+        MAKA JIKA l.todo = <<>>
+             MAKA local' = [local KECUALI local[w].pc = "emptied"]
+                  DAN <<seenIds, comps, compLog>> TETAP
+             SELAINNYA DAN Execute(CompId(w, Panjang(l.todo), Kepala(l.todo)), Kepala(l.todo))
+                       DAN local' = [local KECUALI local[w].todo = Ekor(l.todo), local[w].n = l.n + 1]
+        SELAINNYA
+             JIKA l.snap.stack = <<>>
+             MAKA local' = [local KECUALI local[w].pc = "emptied"]
+                  DAN <<seenIds, comps, compLog>> TETAP
+             SELAINNYA MISALKAN d == Panjang(l.snap.stack)
+                       HASILNYA DAN Execute(CompId(w, d, l.snap.stack[d]), l.snap.stack[d])
+                                DAN local' = [local KECUALI local[w].pc = "popped",
+                                                            local[w].n = l.n + 1,
+                                                            local[w].snap.stack = SubBarisan(l.snap.stack, 1, d - 1)]
+    DAN <<occurred, sent, deliveries, acked, saga, processed>> TETAP
+
+\* Step 7: the versioned save of the in-memory saga. A conflict sends the
+\* run back to Load.
+\*   from "dispatched": a Done handled; the event is finished.
+\*   from "popped":     one compensation popped (Pop "one"); then the next.
+\*   from "emptied":    the stack is empty: step 8, sagaStore.fail, in the
+\*                      same versioned write; the event is finished.
+\* A finished event goes to Mark. With MarkWrite "atomic" it is marked and
+\* acked in this write instead, and the mark's key rejects the write when
+\* another run has already marked the event (as P3's Commit does).
+Save(w) ==
+    DAN local[w].pc DALAM {"dispatched", "popped", "emptied"}
+    DAN MISALKAN l == local[w]
+                 status == JIKA l.pc = "emptied" MAKA "FAILED" SELAINNYA l.snap.status
+                 ends   == l.pc # "popped"
+        HASILNYA
+        KONDISI ends DAN MarkWrite = "atomic" DAN l.ev DALAM processed
+                 \* the mark's key rejects the write: another run finished this event
+                 HASILNYA DAN acked' = acked GABUNG {l.ev}
+                          DAN local' = [local KECUALI local[w] = Idle]
+                          DAN <<saga, processed>> TETAP
+           ATAU saga.version # l.seen                \* conflict: reload and handle again
+                 HASILNYA local' = [local KECUALI local[w].pc = "received"] DAN <<saga, acked, processed>> TETAP
+           ATAU LAINNYA
+                 HASILNYA
+                 DAN saga' = [l.snap KECUALI !.status = status,
+                                             !.stack = Stored(l.snap.stack),
+                                             !.version = saga.version + 1]
+                 DAN JIKA ends DAN MarkWrite = "atomic"
+                     MAKA DAN processed' = processed GABUNG {l.ev}
+                          DAN acked' = acked GABUNG {l.ev}
+                          DAN local' = [local KECUALI local[w] = Idle]
+                     SELAINNYA DAN local' = [local KECUALI local[w].pc = JIKA ends MAKA "done" SELAINNYA "compensating",
+                                                           local[w].seen = saga.version + 1,
+                                                           local[w].snap.version = saga.version + 1]
+                               DAN <<acked, processed>> TETAP
+    DAN <<occurred, sent, deliveries, seenIds, comps, compLog>> TETAP
+
+\* Step 9: mark the event processed; then the consumer acks it. With
+\* MarkWrite "atomic" only an event for a terminal saga gets here.
+Mark(w) ==
+    DAN local[w].pc = "done"
+    DAN processed' = processed GABUNG {local[w].ev}
+    DAN acked' = acked GABUNG {local[w].ev}
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<occurred, sent, deliveries, saga, seenIds, comps, compLog>> TETAP
+
+\* Run w dies mid-handler: its in-memory state is lost, and its event,
+\* not yet acked, comes back through redelivery.
+Crash(w) ==
+    DAN local[w].pc # "idle"
+    DAN local' = [local KECUALI local[w] = Idle]
+    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, compLog>> TETAP
+
+\* Nothing left to do: the last command dispatched has finished, every run
+\* is idle, and no event can be delivered.
+Stopped ==
+    DAN TIDAK IZINKAN Occur
+    DAN SEMUA w DALAM Workers BERLAKU local[w].pc = "idle"
+    DAN SEMUA e DALAM Range(occurred) BERLAKU e DALAM acked ATAU deliveries[e] = MaxDeliveries
+    DAN vars TETAP
+
+Next ==
+    ATAU Occur
+    ATAU ADA w DALAM Workers SEHINGGA
+            ATAU Receive(w) ATAU Load(w) ATAU Forward(w) ATAU Compensate(w)
+            ATAU Save(w) ATAU Mark(w) ATAU Crash(w)
+    ATAU Stopped
+
+Spec == Init DAN SELALU [Next] ATAU STUTTERING vars
+
+-----------------------------------------------------------------------------
+\* P7: no step is compensated twice: a crash mid-compensation resumes
+\* without repeating a step.
+EachStepCompensatedAtMostOnce == SEMUA i DALAM StepIds BERLAKU comps[i] <= 1
+
+\* Only a step that finished is compensated.
+OnlyFinishedStepsCompensated == SEMUA i DALAM StepIds BERLAKU comps[i] > 0 BERARTI i DALAM Finished
+
+\* Compensations run in reverse order: latest step first.
+CompensatedInReverseOrder ==
+    SEMUA a, b DALAM 1..Panjang(compLog) BERLAKU a < b BERARTI compLog[a] > compLog[b]
+
+\* P7: once the saga has failed, every finished step has been compensated.
+\* With EachStepCompensatedAtMostOnce: exactly once.
+EveryFinishedStepCompensated ==
+    saga.status = "FAILED" BERARTI SEMUA i DALAM Finished BERLAKU comps[i] = 1
+=============================================================================

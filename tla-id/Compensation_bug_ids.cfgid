@@ -1,0 +1,11 @@
+SPESIFIKASI Spec
+KONSTANTA
+    NSteps = 3
+    Workers = {"run1", "run2"}
+    MaxDeliveries = 2
+    Stack = "stored"
+    Pop = "one"
+    CompIds = "index"
+    Early = "retry"
+    MarkWrite = "atomic"
+INVARIAN EveryFinishedStepCompensated

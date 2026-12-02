@@ -16,23 +16,25 @@ that point at the `.tlaid` file.
 
 ## The naming rule
 
-A model `X` is `X.tlaid` plus one or two configs:
+A model `X` is `X.tlaid` plus its configs:
 
 | File | Must |
 | --- | --- |
 | `X.tlaid` | the model |
 | `X.cfgid` | **pass**: TLC finds no error. Every model has one. |
 | `X_bug.cfgid` | **find a counterexample**: TLC reports an invariant, property or assert violated. Optional. |
+| `X_bug_<name>.cfgid` | the same, for a model that shows more than one bug, one config per bug (`Compensation_bug_ids.cfgid`). Optional. |
 
 A `_bug` config usually sets a constant that switches the model back to the behaviour the spec had
-before the fix. Each `_bug` counterexample is the problem; the passing config is the fix.
+before the fix. Each `_bug` counterexample is the problem; the passing config is the fix. When a model
+has several such constants, each `_bug` config flips one of them and keeps the rest as in `X.cfgid`.
 
-`X_bug.cfgid` checks only the property the bug breaks, so any counterexample it finds is that bug,
+A `_bug` config checks only the property the bug breaks, so any counterexample it finds is that bug,
 not a slip such as a `TypeOK` violation. `X.cfgid` checks everything: `TypeOK` and every property.
 
 `make cek` fails when any of these holds:
 - `X.cfgid` finds an error.
-- `X_bug.cfgid` finds no counterexample, which means the model no longer shows the bug.
+- A `_bug` config finds no counterexample, which means the model no longer shows the bug.
 - Either config stops TLC some other way (a parse error, a deadlock, a bad config).
 - A config has no model of its name.
 - A model has no `X.cfgid`.
@@ -71,6 +73,8 @@ Each run prints one line per config:
 ok   SagaSave: no error (1234 distinct states)
 ok   SagaSave_bug: counterexample found (TLC exit 12, trace in .out/SagaSave_bug.log)
 ```
+
+A model's `_bug` configs run after its `X.cfgid`: `X_bug.cfgid`, then each `X_bug_<name>.cfgid`.
 
 TLC's full report for each config is kept in `.out/<config>.log`. When a config fails its
 expectation, `make cek` prints that report too.
@@ -122,6 +126,35 @@ cd .tlaid-out && java -cp ../tools/tla2tools-1.7.4.jar tlc2.TLC -workers 1 -fp 1
 ```
 
 Line numbers are the same in both files, because the compiler keeps every line in place.
+
+## Findings
+
+One row per counterexample. The ID is the problem's ID in the spec plan, and Phase S2 of
+`IMPLEMENTATION_PLAN.md` has the step that changes the spec text for it. A finding is *fix modeled*
+when the model's `X.cfgid` passes with the fix; it is *fixed* once its spec-text step is done.
+
+| ID | Problem | Model | `_bug` config | Invariant broken | Status |
+| --- | --- | --- | --- | --- | --- |
+| P1 | Lost saga update: two runs save the same saga, and the upsert drops one event's change | `SagaSave` | `SagaSave_bug` | `EveryProcessedEventReflected` | fix modeled (versioned save); spec text S2.1 |
+| P2 | A saga step runs twice: a crash after dispatch, or a save conflict, resends its commands under new UUIDv7s | `SagaStep` | `SagaStep_bug` | `EachStepRunsAtMostOnce` | fix modeled (derived command IDs); spec text S2.2 |
+| P3 | Eventual mode applies a command twice: a crash between the append and the repeat mark | `RepeatMark` | `RepeatMark_bug` | `EachCommandAppliedAtMostOnce` | fix modeled (one atomic write, publish after commit); spec text S2.3 |
+| P4 | An event is stranded behind the catch-up cursor: IDs taken in one order, commits in the other | `Cursor` | `Cursor_bug` | `EveryCommittedEventDelivered` (a liveness property) | fix modeled (positions in commit order); spec text S2.4 |
+| P5 | A repeated command gets no useful answer: the mark keeps no result | none | none | none | found in review, not by a model; spec text S2.5 |
+| P7 | Compensation is lost: the stack is runtime only, so a saga loaded from the store has nothing to compensate | `Compensation` | `Compensation_bug` | `EveryFinishedStepCompensated` | fix modeled (stack saved as step names); spec text S2.8 |
+| P8 | A resumed compensation skips a step: popped and saved one at a time, its commands' IDs restart at index 0 and collide with an earlier one | `Compensation` | `Compensation_bug_ids` | `EveryFinishedStepCompensated` | fix modeled (ID from the stack entry); spec text S2.8 |
+| P9 | A failure overtakes the save of the step before it: step i+1 is dispatched before step i is saved, so its failure is handled on a saga without step i | `Compensation` | `Compensation_bug_early` | `EveryFinishedStepCompensated` | fix modeled (an early event is retried); spec text S2.9 |
+| P10 | A saga applies an event twice: a crash, or a second delivery, between the save and the processed mark | `Compensation` | `Compensation_bug_mark` | `EachStepCompensatedAtMostOnce` | fix modeled (save and mark in one write); spec text S2.10 |
+
+P6 (tenant ID) is a missing feature, not a counterexample, so it has no row.
+
+What the `Compensation` model also shows, with no row because nothing breaks:
+
+- Popping the whole stack at once (`Pop = "all"`, §13.5's `getCompensationCommands`) also passes once
+  the stack is stored, with either kind of command ID: the run saves only after it has dispatched
+  every compensation, so a crash replays the same list under the same IDs. Popping one at a time is
+  the design the plan chose; it needs P8's fix, popping all at once does not.
+- P10 is not specific to compensation. Every saga handler has the gap; `SagaSave` and `SagaStep` don't
+  show it because handling an event there adds it to a set, which is the same done twice.
 
 ## Toolchain pins
 
