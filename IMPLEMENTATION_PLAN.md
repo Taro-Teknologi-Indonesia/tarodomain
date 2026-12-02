@@ -1,0 +1,128 @@
+Spec plan
+Repo: tarodomain. Every fix lands here first, so this plan runs before the ports. It ends with tag v1.1.0, which every port then moves its spec/ submodule to.
+Phase S1 · TLA-ID models
+Step S1.1 · TLA-ID toolchain
+Files: tla-id/Makefile, tla-id/cek.sh, tla-id/.gitignore, tla-id/README.md, .github/workflows/tla-id.yml
+[x] make cek transpiles every .tlaid model, and runs TLC on each of its configs
+[x] Naming rule: X.tlaid has X.cfgid, which must pass, and may have X_bug.cfgid, which must find a counterexample. make cek fails when either expectation breaks
+[x] The Makefile pins the TLA-ID compiler and TLC versions
+[x] The workflow runs make cek on every push and pull request
+[x] README: running one model, and reading a counterexample
+Step S1.2 · P1 model: lost saga update
+Files: tla-id/SagaSave.tlaid, tla-id/SagaSave.cfgid, tla-id/SagaSave_bug.cfgid
+[x] Rewrite October's model #1 in TLA-ID: two workers load one saga, each handles a different event, both save
+[x] A constant switches the save between today's upsert (§9.1) and a versioned save, where a conflict reloads and retries
+[x] SagaSave_bug.cfgid (upsert) finds the lost update (P1)
+[x] SagaSave.cfgid (versioned) passes "every event marked processed is reflected in the saga" (P1)
+Step S1.3 · P2 model: saga step runs twice
+Files: tla-id/SagaStep.tlaid, tla-id/SagaStep.cfgid, tla-id/SagaStep_bug.cfgid
+[x] Rewrite model #2: commands sent before the saga is saved, a crash between, then redelivery
+[x] _bug (a fresh UUIDv7 per delivery) finds the step running twice (P2)
+[x] The fixed config (IDs derived from saga type, saga ID, event ID and index) passes "each saga step runs at most once" (P2)
+Step S1.4 · P3 model: the repeat mark
+Files: tla-id/RepeatMark.tlaid, tla-id/RepeatMark.cfgid, tla-id/RepeatMark_bug.cfgid
+[x] New model: append, mark and publish as separate steps, a crash allowed between any two, and the client retrying
+[x] _bug (append and mark as two writes) finds a command applied twice (P3)
+[x] The fixed config (one atomic write, publish after commit) passes "a command ID changes state at most once" (P3)
+Step S1.5 · P4 model: event stranded behind the cursor
+Files: tla-id/Cursor.tlaid, tla-id/Cursor.cfgid, tla-id/Cursor_bug.cfgid
+[x] Rewrite model #5: two writers take event IDs in one order and commit in the other, and a reader moves its cursor between the commits
+[x] _bug (cursor by event ID) strands an event (P4)
+[x] The fixed config (positions in commit order) passes "every committed event is eventually delivered" (P4)
+Step S1.6 · P7 model: compensation (#3)
+Files: tla-id/Compensation.tlaid, tla-id/Compensation.cfgid
+[ ] Model compensation with a crash allowed anywhere: the stack is stored as names, and steps are popped and saved one at a time
+[ ] Check: every finished step is compensated exactly once, in reverse order, and a crash mid-compensation resumes without repeating a step (P7)
+[ ] A counterexample becomes a new row (P8, P9 …) in Problems to fix, with a _bug config here
+Step S1.7 · P7 model: timeouts (#4)
+Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid
+[ ] Model the timeout scheduler racing a late event for the same saga, and two scheduler runs overlapping after a lease expires
+[ ] Check: a saga is compensated or failed once, never both, and a late event after the timeout doesn't restart it (P7)
+Step S1.8 · P7 model: nested strong-mode commands (#6)
+Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/README.md
+[ ] Model a saga dispatching inside the outer command's unit of work, a conflict in the inner command, and the outer retry
+[ ] Check: nothing from a failed attempt is visible, and the retried attempt doesn't run the saga step twice (P7)
+[ ] README: which models ran clean, and the rows any counterexample added
+Phase S2 · Spec text
+Every step edits README.md and adds its line to CHANGELOG.md.
+Step S2.1 · P1: versioned saga save
+Files: README.md, CHANGELOG.md
+[ ] §9.1: save takes expectedVersion (0 for a new saga). A different stored version is OPTIMISTIC_CONCURRENCY, retryable, with sagaType, sagaId and both versions. complete and fail bump the version (P1)
+[ ] §9.2: SagaRecord.version (P1)
+[ ] §13.3: on a conflict the handler reloads the saga and handles the event again; derived command IDs make the resent commands duplicates (P1)
+[ ] CHANGELOG.md is new, with an "Unreleased (v1.1.0)" section
+Step S2.2 · P2: derived saga command IDs
+Files: README.md, CHANGELOG.md
+[ ] §2.2 and §13.1: a command a saga creates gets a UUIDv7 derived from "<sagaType>/<eventId>", its index and the event's occurredAt, so a redelivery makes the same IDs (P2)
+[ ] State the rule the ports already follow: a saga handler is deterministic for a given event and state
+Step S2.3 · P3: the repeat mark in eventual mode
+Files: README.md, CHANGELOG.md
+[ ] §11.2 and §14.1: in eventual mode the events and the processed_commands mark are one atomic write (a transaction, or one D1 batch), and the bus publishes only after it commits (P3)
+[ ] §11.4: a provider offers a unit of work in both modes; eventual mode uses it for the append and the mark only
+[ ] Remove the caveat that a crash between append and mark runs a command twice
+Step S2.4 · P4: positions in commit order
+Files: README.md, CHANGELOG.md
+[ ] §3.1 and §18.1: every event has a position in commit order; a cursor's event ID resolves to its position, and catch-up reads after it (P4)
+[ ] §24.3: on D1 the position is the AUTOINCREMENT key, since D1 has one writer. On PostgreSQL a Sequencer gives positions to committed events from the event-position counter (P4)
+Step S2.5 · P5: answering a repeat
+Files: README.md, CHANGELOG.md
+[ ] §14.1: the mark keeps the first result: the command ID, and each event's ID, type, stream ID and version (P5)
+[ ] §26.1: a repeated x-command-id is answered 200 with "status": "duplicate" and the stored result (P5)
+[ ] §22.2: COMMAND_ALREADY_PROCESSED is never an HTTP answer and is not retryable
+Step S2.6 · P6: tenant ID
+Files: README.md, CHANGELOG.md
+[ ] §2.1, §2.2 and §28.1: an optional tenantId on events and commands, beside correlationId (P6)
+[ ] §5.5 and §28.2: the ExecutionContext carries it, and every message created inside inherits it (P6)
+[ ] §26.1: the x-tenant-id header sets it; no header, no tenant (P6)
+[ ] Say what the framework doesn't do: it records and passes the tenant, and the application enforces access
+Step S2.7 · Providers and entry points for v1.1
+Files: README.md, CHANGELOG.md
+[ ] §24.2: the PostgreSQL provider (Sequencer, leases in tarodomain_locks, a wake-up bus) beside D1 and local
+[ ] §24.4, §26.2 and §27.3: DynamoDB and Lambda move to an appendix marked "not maintained". DynamoDB has no global commit order, so P4 has no clean fix there
+[ ] §26.4 (new): container entry points. One image with a role (api, worker or migrate), GET /health, and SQS FIFO as the wake-up bus with one message group per correlation ID
+Phase S3 · Schema files
+Step S3.1 · D1 schema
+Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
+[ ] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
+[ ] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
+[ ] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
+Step S3.2 · SQLite and PostgreSQL schema
+Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
+[ ] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
+[ ] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result on PostgreSQL) (Schema)
+Step S3.3 · Machine-readable schema and its check
+Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
+[ ] columns.json: each table's columns in order, with the type per dialect, nullability, default, the primary key, unique keys and indexes, plus the allowed extras (Serverpod's id) (Schema)
+[ ] check.py applies each directory to an empty database (SQLite in memory, PostgreSQL 16 as a CI service) and compares the result with columns.json
+[ ] Every port's schema test reads columns.json through its spec/ submodule
+Step S3.4 · §27 rewritten
+Files: README.md, CHANGELOG.md
+[ ] §27.1: the eleven tables with columns, keys and indexes, pointing at schema/. stream_events is gone; counters, locks and schema_migrations are defined (Schema)
+[ ] §27.2: the types per dialect: D1 and SQLite, PostgreSQL, Serverpod (Schema)
+Phase S4 · Shared tests and release
+Step S4.1 · Case list
+Files: cases/README.md, cases/cases.json
+[ ] One ID per contract case and replay case, for example saga-store.stale-save-conflicts and replay.p1-two-events-one-saga, each with the § it covers
+[ ] JSON, so every port reads it with its standard library
+[ ] README: a port's build fails when a case in the list has no test, or a test names a case that isn't listed
+Step S4.2 · Replay cases P1–P4
+Files: cases/replay/p1-lost-saga-update.md, cases/replay/p2-step-runs-twice.md, cases/replay/p3-repeat-mark.md, cases/replay/p4-stranded-event.md
+[ ] Each file is its TLA-ID counterexample written as test steps: the actors, each step in order, the crash or late commit, and the result the fix must give
+[ ] Each case's ID is in cases.json
+Step S4.3 · Conformance features
+Files: conformance/features/bank.feature, conformance/features/repeat.feature, conformance/features/tenant.feature, conformance/features/catch-up.feature
+[ ] Bank: open, deposit, transfer, a failed transfer that compensates, and the balance read model
+[ ] Repeat: the same x-command-id twice gives 200, duplicate and the first result (P5)
+[ ] Tenant: x-tenant-id reaches the saga's commands and the stored events (P6)
+[ ] Catch-up: events committed out of order all reach the read model (P4)
+[ ] Scenarios are tagged @strong or @eventual
+Step S4.4 · Conformance runner
+Files: conformance/package.json, conformance/cucumber.mjs, conformance/steps/http.steps.ts, conformance/README.md
+[ ] Cucumber.js; settings BASE_URL and MODE (strong or eventual), which pick the scenarios
+[ ] Eventual checks poll for up to 10 s until the read model catches up
+[ ] README: what every port's bank example serves: POST /commands/{name}, GET /balances/{accountId}, GET /trace/{correlationId}, GET /health
+Step S4.5 · Release v1.1.0
+Files: README.md, CHANGELOG.md
+[ ] Version line to v1.1.0, and the changelog dated
+[ ] make cek, the schema check and the case list are green in CI
+[ ] Tag v1.1.0
