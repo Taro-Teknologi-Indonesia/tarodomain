@@ -19,8 +19,11 @@ show_log() { sed 's/^/     | /' "$1"; }
 
 # run MODEL CONFIG: model-check MODEL.tlaid with CONFIG.cfgid; leaves TLC's exit code in $code.
 run() {
-  TLA_JAR="$TLA_JAR" python3 -I "$TLAID" cek "$1.tlaid" -config "$2.cfg" -workers "$WORKERS" $TLC_FLAGS \
-    > ".out/$2.log" 2>&1
+  # TLC names its state folder after the current second, so two configs that start within the
+  # same second would collide in tlaid's shared .tlaid-out/states. A later -metadir wins over
+  # tlaid's, giving each config its own parent folder.
+  TLA_JAR="$TLA_JAR" python3 -I "$TLAID" cek "$1.tlaid" -config "$2.cfg" -workers "$WORKERS" \
+    -metadir "states/$2" $TLC_FLAGS > ".out/$2.log" 2>&1
   code=$?
 }
 
