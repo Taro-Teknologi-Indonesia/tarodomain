@@ -1,0 +1,872 @@
+{
+  "about": "The TaroDomain schema after the last file in schema/, per dialect (d1, sqlite, postgres). schema/check.py applies each directory to an empty database and compares it with this file. See schema/README.md for how a port's schema test reads it.",
+  "conventions": {
+    "type": "Per dialect: the declared type on d1 and sqlite, format_type() on postgres. A column is in a dialect when its type names that dialect.",
+    "nullable": "false for NOT NULL and primary key columns.",
+    "default": "The default with any ::cast removed, as SQL text. Absent: no default.",
+    "autoincrement": "true when the database numbers the column: INTEGER PRIMARY KEY AUTOINCREMENT on d1 and sqlite, BIGSERIAL on postgres.",
+    "per dialect": "nullable, default and autoincrement are given once when every dialect agrees, otherwise as {dialect: value}.",
+    "primary_key, unique": "Column lists. Given once when every dialect agrees, otherwise per dialect.",
+    "indexes": "Indexes other than the primary key and unique constraints. where is the partial index's predicate, lower case, without quotes or outer parentheses. dialects is absent when the index is in every dialect the table is in.",
+    "dialects": "On a table: the dialects it is in, absent when it is in all three."
+  },
+  "allowed_extras": [
+    {
+      "column": "id",
+      "tables": "all",
+      "who": "Serverpod",
+      "rule": "Serverpod gives every table it creates an id bigserial primary key. A Serverpod port's schema test ignores that column, and checks the primary key listed here as a unique key instead."
+    }
+  ],
+  "files": {
+    "d1/0001_init.sql": "15c572040c82b905e7bdb29764dca051ff1af264b8a1440ad7e86bfeb2d0b67a",
+    "d1/0002_saga_version_result_tenant.sql": "a8bd923d5a16b20349048533b97c7178b4b0157b9570befc0add9e4335d0afcc",
+    "sqlite/0001_init.sql": "232556019af27dd60d36d0ab7553b35dccc2a4f2bc4883b98b4e9fe6da5e8caa",
+    "sqlite/0002_saga_version_result_tenant.sql": "37d4ca3499e4830faaab7d0b775d7840d7531620426cdeb0c9da90d62119c780",
+    "postgres/0001_init.sql": "786d5cd605bdce8cbe3e8f3787c52eb319f498cf0f1dc1d30bc8d4250e77578c",
+    "postgres/0002_saga_version_result_tenant.sql": "f054861aa591b801852e7c0cd09d694a0edc0a894edee063f98b931517d98513"
+  },
+  "tables": {
+    "tarodomain_dead_letters": {
+      "columns": [
+        {
+          "name": "id",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false,
+          "autoincrement": true
+        },
+        {
+          "name": "handler_name",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "event_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "event_type",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false
+        },
+        {
+          "name": "error_code",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "error_message",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "attempts",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_dead_letters_event",
+          "columns": [
+            "event_id",
+            "handler_name"
+          ]
+        }
+      ]
+    },
+    "tarodomain_events": {
+      "columns": [
+        {
+          "name": "seq",
+          "type": {
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false,
+          "autoincrement": true
+        },
+        {
+          "name": "position",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": {
+            "d1": false,
+            "sqlite": true,
+            "postgres": true
+          },
+          "autoincrement": {
+            "d1": true,
+            "sqlite": false,
+            "postgres": false
+          }
+        },
+        {
+          "name": "event_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "stream_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "stream_category",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "stream_version",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        },
+        {
+          "name": "event_type",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "event_version",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "causation_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": true
+        },
+        {
+          "name": "correlation_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "command_causation_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": true
+        },
+        {
+          "name": "data",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false
+        },
+        {
+          "name": "metadata",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false
+        },
+        {
+          "name": "occurred_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": true
+        }
+      ],
+      "primary_key": {
+        "d1": [
+          "position"
+        ],
+        "sqlite": [
+          "seq"
+        ],
+        "postgres": [
+          "seq"
+        ]
+      },
+      "unique": {
+        "d1": [
+          [
+            "event_id"
+          ],
+          [
+            "stream_id",
+            "stream_version"
+          ]
+        ],
+        "sqlite": [
+          [
+            "event_id"
+          ],
+          [
+            "position"
+          ],
+          [
+            "stream_id",
+            "stream_version"
+          ]
+        ],
+        "postgres": [
+          [
+            "event_id"
+          ],
+          [
+            "position"
+          ],
+          [
+            "stream_id",
+            "stream_version"
+          ]
+        ]
+      },
+      "indexes": [
+        {
+          "name": "tarodomain_events_category",
+          "columns": [
+            "stream_category",
+            "position"
+          ]
+        },
+        {
+          "name": "tarodomain_events_correlation",
+          "columns": [
+            "correlation_id",
+            "position"
+          ],
+          "dialects": [
+            "d1"
+          ]
+        },
+        {
+          "name": "tarodomain_events_correlation",
+          "columns": [
+            "correlation_id",
+            "seq"
+          ],
+          "dialects": [
+            "sqlite",
+            "postgres"
+          ]
+        },
+        {
+          "name": "tarodomain_events_unpositioned",
+          "columns": [
+            "seq"
+          ],
+          "dialects": [
+            "sqlite",
+            "postgres"
+          ],
+          "where": "position is null"
+        }
+      ]
+    },
+    "tarodomain_locks": {
+      "columns": [
+        {
+          "name": "name",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "holder",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "expires_at",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "name"
+      ],
+      "indexes": []
+    },
+    "tarodomain_processed_commands": {
+      "columns": [
+        {
+          "name": "command_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "command_type",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "handler_name",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "processed_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "result",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": true
+        }
+      ],
+      "primary_key": [
+        "command_id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_processed_commands_at",
+          "columns": [
+            "processed_at"
+          ]
+        }
+      ]
+    },
+    "tarodomain_processed_events": {
+      "columns": [
+        {
+          "name": "handler_name",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "handler_instance",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false,
+          "default": "''"
+        },
+        {
+          "name": "event_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "processed_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "handler_name",
+        "handler_instance",
+        "event_id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_processed_events_at",
+          "columns": [
+            "processed_at"
+          ]
+        }
+      ]
+    },
+    "tarodomain_sagas": {
+      "columns": [
+        {
+          "name": "saga_type",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "saga_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "correlation_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "current_step",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "failure_reason",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": true
+        },
+        {
+          "name": "started_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "completed_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false,
+          "default": "1"
+        },
+        {
+          "name": "compensations",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false,
+          "default": "'[]'"
+        },
+        {
+          "name": "tenant_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": true
+        }
+      ],
+      "primary_key": [
+        "saga_type",
+        "saga_id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_sagas_correlation",
+          "columns": [
+            "correlation_id"
+          ]
+        },
+        {
+          "name": "tarodomain_sagas_status",
+          "columns": [
+            "status",
+            "updated_at"
+          ]
+        }
+      ]
+    },
+    "tarodomain_snapshots": {
+      "columns": [
+        {
+          "name": "source_uuid",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": false
+        },
+        {
+          "name": "source_version",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        },
+        {
+          "name": "source_type",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "data",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false
+        },
+        {
+          "name": "metadata",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "jsonb"
+          },
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "source_uuid",
+        "source_version"
+      ],
+      "indexes": []
+    },
+    "tarodomain_streams": {
+      "columns": [
+        {
+          "name": "stream_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "tenant_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": true
+        }
+      ],
+      "primary_key": [
+        "stream_id"
+      ],
+      "indexes": []
+    },
+    "tarodomain_subscriptions": {
+      "columns": [
+        {
+          "name": "subscription_name",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "stream_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": true
+        },
+        {
+          "name": "last_seen",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": true
+        },
+        {
+          "name": "last_position",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false,
+          "default": "0"
+        },
+        {
+          "name": "created_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        },
+        {
+          "name": "failed_event_id",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "uuid"
+          },
+          "nullable": true
+        },
+        {
+          "name": "failed_attempts",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false,
+          "default": "0"
+        }
+      ],
+      "primary_key": [
+        "subscription_name"
+      ],
+      "indexes": []
+    },
+    "tarodomain_counters": {
+      "dialects": [
+        "sqlite",
+        "postgres"
+      ],
+      "columns": [
+        {
+          "name": "name",
+          "type": {
+            "sqlite": "TEXT",
+            "postgres": "text"
+          },
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "type": {
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "name"
+      ],
+      "indexes": []
+    }
+  }
+}

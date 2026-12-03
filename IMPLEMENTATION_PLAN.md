@@ -158,9 +158,9 @@ Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenan
 [x] SQLite's events key is checked as D1's is. Found: Rust's SQLite and PostgreSQL 0001 already have events.position (NULL until the Sequencer gives it, UNIQUE), seq as the insert-order key, a partial index on the rows WHERE position IS NULL, and the counters table. 0002 adds the event-position row, starting after the highest position; events still NULL get positions from the Sequencer in insert order (P4) (Schema)
 Step S3.3 · Machine-readable schema and its check
 Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
-[ ] columns.json: each table's columns in order, with the type per dialect, nullability, default, the primary key, unique keys and indexes, plus the allowed extras (Serverpod's id) (Schema)
-[ ] check.py applies each directory to an empty database (SQLite in memory, PostgreSQL 16 as a CI service) and compares the result with columns.json
-[ ] Every port's schema test reads columns.json through its spec/ submodule
+[x] columns.json: each table's columns in order, with the type per dialect, nullability, default, the primary key, unique keys and indexes, plus the allowed extras (Serverpod's id) (Schema)
+[x] check.py applies each directory to an empty database (SQLite in memory, PostgreSQL 16 as a CI service) and compares the result with columns.json
+[x] Every port's schema test reads columns.json through its spec/ submodule. The rule and how the test compares are in schema/README.md; the tests themselves land in each port
 Step S3.4 · §27 rewritten
 Files: README.md, CHANGELOG.md
 [ ] §27.1: the eleven tables with columns, keys and indexes, pointing at schema/. stream_events is gone; counters, locks and schema_migrations are defined (Schema)

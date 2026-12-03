@@ -34,3 +34,24 @@ A port copies the files into its own migrations folder unchanged, keeping their 
 | PostgreSQL | `postgres/` | `crates/tarodomain-sqlx/migrations/postgres/` |
 
 A port whose framework creates the tables itself, such as Serverpod, copies no files. Its schema test checks the tables it creates against these files instead (Step S3.3).
+
+## columns.json and check.py
+
+[`columns.json`](columns.json) is the schema after the last file, in a form a program reads: each table's columns in order, with the type per dialect, nullability, default and whether the database numbers it, then the primary key, unique keys and indexes. Its `conventions` say how each value is written. It also records every file's sha256, which is how a changed released file is caught.
+
+[`check.py`](check.py) applies each directory, file by file and split at the semicolons, to an empty database (D1 and SQLite in memory, PostgreSQL through `psql`), and compares the result with `columns.json`. It needs only Python 3:
+
+```
+python3 schema/check.py                         # d1 and sqlite; postgres too when PGHOST is set
+PGHOST=localhost PGUSER=postgres PGPASSWORD=postgres python3 schema/check.py --require postgres
+```
+
+CI runs it on every push, with PostgreSQL 16 ([`schema.yml`](../.github/workflows/schema.yml)).
+
+**Adding a file:** write the same `NNNN_<name>.sql` in all three directories, then run `python3 schema/check.py --write` with PostgreSQL reachable. It records the new files' hashes and rewrites `tables` from what the databases now hold. Read the diff of `columns.json`: it is the schema change as a reviewer sees it. `--write` never changes a recorded hash.
+
+## A port's schema test
+
+Every port has a schema test that reads `columns.json` through its `spec/` submodule (`spec/schema/columns.json`), so moving the submodule to a new tag is what brings a schema change into the port. The test applies the port's migrations to an empty database, reads back the tables, and compares them with the entries for its dialect, using the same rules as `check.py`: a column is in a dialect when its `type` names it, and `nullable`, `default` and `autoincrement` may be given per dialect. It parses the file with its standard library's JSON reader.
+
+The only differences it allows are in `allowed_extras`: Serverpod's `id` column, which Serverpod adds to every table it creates. Its test skips that column and checks the listed primary key as a unique key instead.
