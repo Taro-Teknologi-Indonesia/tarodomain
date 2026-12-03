@@ -80,7 +80,7 @@ Files: README.md, CHANGELOG.md
 [x] §14.1: the mark keeps the first result: the command ID, and each event's ID, type, stream ID and version (P5)
 [x] §26.1: a repeated x-command-id is answered 200 with "status": "duplicate" and the stored result (P5)
 [x] §22.2: COMMAND_ALREADY_PROCESSED is never an HTTP answer and is not retryable
-Step S2.6 · P6: tenant ID
+Step S2.6 · P6: tenant ID (taken back out by S2.18)
 Files: README.md, CHANGELOG.md
 [x] §2.1, §2.2 and §28.1: an optional tenantId on events and commands, beside correlationId (P6)
 [x] §5.5 and §28.2: the ExecutionContext carries it, and every message created inside inherits it (P6)
@@ -143,6 +143,12 @@ Files: README.md, CHANGELOG.md
 [x] §13.1 and §25: building the app fails with a configuration error, SAGA_STEPS_UNDECLARED, when a saga type has no steps, or when an event that one of its continueWhen, compensateWhen or completedWhen handlers takes has no step in stepOf. The starting event and SagaTimeout need none. §22.2 lists the code (P9)
 [x] CHANGELOG: "Unreleased (v1.1.0)" becomes "Unreleased (v2.0.0)", with a Breaking section first: saga types declare steps and stepOf (P9); the saga store's save is versioned and carries the compensation stack, so SagaRecord and SagaSaveInput change (P1, P7); schema 0002 (Schema); a repeated command answers 200 duplicate, not 409 (P5); a nested strong command joins the unit of work (P15)
 [x] README: the version line, and "v1.1" in Appendix A's note, become v2.0; Step S4.5 releases v2.0.0
+Step S2.18 · P6 dropped: the tenant comes back out
+Files: README.md, CHANGELOG.md
+[x] Revert the spec text of S2.6 (1aba4ad): §2.1, §2.2 and their serialized forms lose tenantId and tenant_id, and the metadata row loses "A tenant goes in tenantId, not here"; §5.2 and §5.5 carry only the correlation and causation IDs; §13.1 and §19.2 set no tenant on a saga's commands or its SagaTimeout; SagaSaveInput loses tenantId (P6)
+[x] §26.1 and §26.4: no x-tenant-id header
+[x] §27 and §28: no tenant_id column and no tenant section. The framework doesn't know what a tenant is (P6)
+[x] CHANGELOG: the tenant leaves the Breaking list and the S2.6 line goes. README's version line is back to 2.0.0, and v2.0.1's cek.sh fix joins v2.0.0, since both tags are taken back (Step S4.7)
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql

@@ -154,7 +154,7 @@ when the model's `X.cfgid` passes with the fix; it is *fixed* once its spec-text
 | P18 | A strong-mode saga never reaches its next step: the saga handler dispatches before it saves (§13.3 steps 6 and 7), so the nested command's event reaches the saga before the save that would show it the step, and finds no saga (skipped, §13.3 step 4) or a step behind (early, P9). Saving first is not enough on D1, whose load reads only committed rows while the save waits in the batch | `StrongSaga` | `StrongSaga_bug_order`, `StrongSaga_bug_overlay` | `SagaCompletesWithC1` | fixed (inside a unit of work the handler saves first, and loads see the unit's own writes); spec text S2.14 |
 | P19 | An early saga event is retried forever: when the step before it is never saved, the queue retries it until the platform drops it, and catch-up stops at it for good | none | none | none | fixed (found in review, not by a model: an early-event window, then a dead letter); spec text S2.15 |
 
-P6 (tenant ID) is a missing feature, not a counterexample, so it has no row.
+P6 (tenant ID) was dropped: a tenant is the application's concern, not the framework's, so it has no row.
 
 What the `Compensation` model also shows, with no row because nothing breaks:
 

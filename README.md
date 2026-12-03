@@ -6,7 +6,7 @@
 
 **TaroDomain Framework — Complete Design Specification**
 
-Version 2.0.1 | Language & Platform Agnostic
+Version 2.0.0 | Language & Platform Agnostic
 
 ## Table of Contents
 
@@ -172,8 +172,7 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 | `eventVersion` | string | Schema version (semver). Default: `"1.0.0"`. Declared per class, like `eventName`. Used by upcasters. |
 | `correlationId` | UUIDv7 | End-to-end trace ID. Inherited from command. |
 | `causationId` | UUIDv7 \| null | ID of the command/event that caused this event. null = root. |
-| `tenantId` | string \| null | The tenant the event belongs to (P6). Inherited from the command, like `correlationId` (§28.2). null = no tenant. |
-| `metadata` | Map<string, primitive> | Free-form metadata (userId, IP, etc.). Frozen. A tenant goes in `tenantId`, not here. |
+| `metadata` | Map<string, primitive> | Free-form metadata (userId, IP, etc.). Frozen. |
 | `occurredAt` | DateTime | When the event was raised. |
 | **Business fields** | user-defined | Declared as constructor parameters on subclass. |
 
@@ -194,7 +193,6 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 | `event_version` | `eventVersion` |
 | `causation_id` | `causationId` (nullable) |
 | `correlation_id` | `correlationId` |
-| `tenant_id` | `tenantId` (nullable) |
 | `data` | JSON of business fields |
 | `metadata` | JSON of metadata |
 | `occurred_at` | ISO 8601 timestamp |
@@ -207,7 +205,7 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 
 **Purpose:** Immutable intent to change system state. Can be rejected.
 
-**Properties:** Same envelope as DomainEvent (`id`, `correlationId`, `causationId`, `tenantId`, `metadata`, `timestamp`), plus business fields. `tenantId` is optional: a string, or null for no tenant (§28.1, P6).
+**Properties:** Same envelope as DomainEvent (`id`, `correlationId`, `causationId`, `metadata`, `timestamp`), plus business fields.
 
 **Difference from event:** Commands represent intent (future), events represent facts (past). Commands can be rejected; events cannot.
 
@@ -244,7 +242,7 @@ The `late` segment keeps these IDs apart from every stack entry's, so no port ha
 
 Test vector: the compensating command's inputs, with `late` in place of `compensate/1`: `"TransferSaga/0190a5b2-7c3e-7000-8000-0000000000aa/late/refundWithdrawal/0"`, `startedAt = 2026-01-01T00:00:00.000Z` → `019b76da-a800-76ae-bbae-7d0b71e24743`.
 
-**Serialization (`SerializedCommand`):** `command_id`, `command_type`, `causation_id`, `correlation_id`, `tenant_id` (nullable), `data`, `metadata`, `timestamp` (ISO 8601). `rehydrate(data, init)` works as for events.
+**Serialization (`SerializedCommand`):** `command_id`, `command_type`, `causation_id`, `correlation_id`, `data`, `metadata`, `timestamp` (ISO 8601). `rehydrate(data, init)` works as for events.
 
 ### 2.3 ValueObject\<T>
 
@@ -427,7 +425,7 @@ Maps command classes to handlers. Also maps command type names to classes (for d
 
 **`raise(event)` flow:**
 
-1. If execution context is set → enrich event with `correlationId`, `causationId` and `tenantId`. The aggregate's own context (set by the repository on load) comes first; an aggregate without one, such as a new aggregate from a static factory, uses the ambient `ExecutionContext` (§5.5).
+1. If execution context is set → enrich event with `correlationId` and `causationId`. The aggregate's own context (set by the repository on load) comes first; an aggregate without one, such as a new aggregate from a static factory, uses the ambient `ExecutionContext` (§5.5).
 2. Call `applyEvent(enrichedEvent)` → find `on[EventName]` method → call it → increment version.
 3. Push enriched event to uncommitted buffer.
 
@@ -467,7 +465,7 @@ If the handler throws, nothing changes: the version stays, and the event is not 
 Links events to commands via tracing IDs. Set by the pipeline before `handle()`, cleared after.
 
 ```
-ExecutionContext.set({ correlationId: command.correlationId, causationId: command.id, tenantId: command.tenantId })
+ExecutionContext.set({ correlationId: command.correlationId, causationId: command.id })
 // → repo.load() sets context on aggregate instance
 // → aggregate.raise() enriches events with context
 // → repo.save() appends enriched events
@@ -477,8 +475,6 @@ ExecutionContext.run(context, work)  // scoped: set → work → the enclosing c
 ```
 
 Both IDs must be UUIDs (`INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`).
-
-**Tenant** (P6): the context carries the command's `tenantId` (null for none) beside the two IDs. Every event and command created while the context is set inherits it: events through `raise()` (§5.2), and a command created without one, such as a command a handler or saga creates, takes the context's. A message is never given a tenant other than the one in its context: an explicit `tenantId` that differs from a non-null context tenant is `INVALID_CONFIGURATION`.
 
 **Storage:** The context lives in the Kernel's request-scoped context storage, never in a plain module-level variable. The storage is pluggable:
 
@@ -622,7 +618,7 @@ interface SagaStoreAdapter:
 ### 9.2 Saga Record
 
 ```
-SagaSaveInput: { sagaId, sagaType, correlationId, tenantId?, state, status, currentStep, compensations, failureReason? }
+SagaSaveInput: { sagaId, sagaType, correlationId, state, status, currentStep, compensations, failureReason? }
 SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }
 ```
 
@@ -701,7 +697,7 @@ Separate worker that consumes from the queue:
 2. Inside retry:
    1. Idempotency check: `commandIdempotency.exists(commandId)`; a processed command is a repeat (§14.1), and nothing below runs.
    2. `UnitOfWork.begin()` — start transaction.
-   3. `ExecutionContext.set({ correlationId, causationId, tenantId })`.
+   3. `ExecutionContext.set({ correlationId, causationId })`.
    4. `handler.handle(command)` — load aggregate, execute, save.
       - `repo.save()` → `eventStore.appendToStream()` (collected by `TransactionalDB`).
       - `eventBus.publishAll()` (`InMemoryEventBus` — synchronous, collected by `TransactionalDB`).
@@ -878,7 +874,7 @@ interface ProcessedEventStore:
    - Running saga → return `[]` (ignored).
 4. Validate transition via `SagaStateMachine`.
 5. If invalid → throw appropriate error.
-6. Execute handler → get commands. A `compensateWhen` handler gets its commands from the stack, one entry at a time (§13.5). The framework sets each command's envelope: `id` derived from the saga type, `event.id`, the command's index and `event.occurredAt` (§2.2), `correlationId = sagaId`, `causationId = event.id` (§13.4) and `tenantId = event.tenantId` (§28.2). An `id` the handler gave the command is replaced. A compensating command's `id` comes from its stack entry instead (§2.2, P8).
+6. Execute handler → get commands. A `compensateWhen` handler gets its commands from the stack, one entry at a time (§13.5). The framework sets each command's envelope: `id` derived from the saga type, `event.id`, the command's index and `event.occurredAt` (§2.2), `correlationId = sagaId` and `causationId = event.id` (§13.4). An `id` the handler gave the command is replaced. A compensating command's `id` comes from its stack entry instead (§2.2, P8).
 7. Apply transition (update status if needed).
 
 **Deterministic handlers** (P2): for a given event and saga state, a handler returns the same commands, with the same fields, in the same order. It reads no clock, random number or outside state; a time it needs comes from the event (`occurredAt`) or the saga state. §13.3 handles an event again after a redelivery or a save conflict, and the derived IDs only make that safe when each index names the same command as before: a handler that returns something else at index `i` has its command dropped as a duplicate of the earlier one.
@@ -1209,7 +1205,6 @@ SagaTimeout: extends DomainEvent
   - lastStep: string | null
   - sagaVersion: int   // the version the scheduler's query read; the claim's expectedVersion (§19.1)
   - correlationId = sagaId
-  - tenantId = the saga's tenantId
 ```
 
 **Handler convention:** `compensateWhenSagaTimeout(e: SagaTimeout)`.
@@ -1534,7 +1529,6 @@ class CloudflareWorker:
 
 **HTTP rules**, for every entry point that takes commands (also §26.4):
 
-- **Tenant:** the `x-tenant-id` header sets the command's `tenantId` (P6). No header, no tenant: `tenantId` is null, and nothing derives one from the URL, the body or an auth token. An empty header counts as no header.
 - **Correlation:** the `x-request-id` header sets the command's `correlationId` (§28.2); it must be a UUID (`INVALID_COMMAND_CORRELATION_ID`). Without it the command gets a fresh one, a new trace root (§2.1).
 - **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
 - **Answer:** the `CommandDispatchResult` (§4.2) as JSON, with `"status": "processed"` the first time. A repeated `x-command-id` is answered `200` with `"status": "duplicate"` and the stored result of the first run: the same `commandId` and `events` (§14.1, P5). A repeat is never an error answer.
@@ -1556,7 +1550,7 @@ One image runs every part of an application. Its **role** says which, from the `
 
 | Role | Runs | Exits |
 |---|---|---|
-| `api` | The HTTP server: `POST` command dispatch, with the same `x-command-id`, `x-tenant-id` and answer rules as §26.1, and `GET /health`. | Never |
+| `api` | The HTTP server: `POST` command dispatch, with the same `x-request-id`, `x-command-id` and answer rules as §26.1, and `GET /health`. | Never |
 | `worker` | Long-polls the wake-up queue and dispatches events (§24.4.3). On intervals, under leases (§24.4.2): the Sequencer, the CronDispatcher and the saga timeout scheduler. Serves `GET /health`. | Never |
 | `migrate` | `provider.initialize()`: applies the migrations not yet in `schema_migrations`. | `0` when done, non-zero on failure |
 
@@ -1581,16 +1575,16 @@ A released file never changes: a schema change is the next numbered file, in eve
 
 ### 27.1 Tables (11 total)
 
-Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *0002* marks the ones `0002_saga_version_result_tenant.sql` adds.
+Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *0002* marks the ones `0002_saga_version_result.sql` adds.
 
 | # | Table | Purpose | Columns | Primary key | Other keys and indexes |
 |---|---|---|---|---|---|
-| 1 | `events` | Append-only event log, with each event's stream and position | `seq` (SQLite, PostgreSQL), `position`, `event_id`, `stream_id`, `stream_category`, `stream_version`, `event_type`, `event_version`, `causation_id`, `correlation_id`, `command_causation_id`, `data`, `metadata`, `occurred_at`, `tenant_id` *0002* | D1: `position`. SQLite, PostgreSQL: `seq` | UNIQUE `event_id`; UNIQUE `(stream_id, stream_version)`; UNIQUE `position` (SQLite, PostgreSQL); index `(stream_category, position)`; index `(correlation_id, position)` on D1, `(correlation_id, seq)` elsewhere; index on `seq` WHERE `position IS NULL` (SQLite, PostgreSQL) |
-| 2 | `streams` | Stream metadata | `stream_id`, `version`, `created_at`, `updated_at`, `tenant_id` *0002* | `stream_id` | |
+| 1 | `events` | Append-only event log, with each event's stream and position | `seq` (SQLite, PostgreSQL), `position`, `event_id`, `stream_id`, `stream_category`, `stream_version`, `event_type`, `event_version`, `causation_id`, `correlation_id`, `command_causation_id`, `data`, `metadata`, `occurred_at` | D1: `position`. SQLite, PostgreSQL: `seq` | UNIQUE `event_id`; UNIQUE `(stream_id, stream_version)`; UNIQUE `position` (SQLite, PostgreSQL); index `(stream_category, position)`; index `(correlation_id, position)` on D1, `(correlation_id, seq)` elsewhere; index on `seq` WHERE `position IS NULL` (SQLite, PostgreSQL) |
+| 2 | `streams` | Stream metadata | `stream_id`, `version`, `created_at`, `updated_at` | `stream_id` | |
 | 3 | `snapshots` | Aggregate state cache | `source_uuid`, `source_version`, `source_type`, `data`, `metadata`, `created_at` | `(source_uuid, source_version)` | |
 | 4 | `subscriptions` | Persistent cursor | `subscription_name`, `stream_id`, `last_seen`, `last_position`, `created_at`, `failed_event_id`, `failed_attempts` | `subscription_name` | |
 | 5 | `processed_events` | Projection/saga idempotency | `handler_name`, `handler_instance` (`''` for none), `event_id`, `processed_at` | `(handler_name, handler_instance, event_id)` | index `processed_at` |
-| 6 | `sagas` | Process manager state | `saga_type`, `saga_id`, `correlation_id`, `state`, `status`, `current_step`, `failure_reason`, `started_at`, `updated_at`, `completed_at`, `version` *0002*, `compensations` *0002*, `tenant_id` *0002* | `(saga_type, saga_id)` | index `correlation_id`; index `(status, updated_at)` |
+| 6 | `sagas` | Process manager state | `saga_type`, `saga_id`, `correlation_id`, `state`, `status`, `current_step`, `failure_reason`, `started_at`, `updated_at`, `completed_at`, `version` *0002*, `compensations` *0002* | `(saga_type, saga_id)` | index `correlation_id`; index `(status, updated_at)` |
 | 7 | `dead_letters` | Failed message quarantine | `id`, `handler_name`, `event_id`, `event_type`, `payload`, `error_code`, `error_message`, `attempts`, `created_at` | `id` (auto-numbered, never reused) | index `(event_id, handler_name)` |
 | 8 | `processed_commands` | Command deduplication | `command_id`, `command_type`, `handler_name`, `processed_at`, `result` *0002* | `command_id` | index `processed_at` |
 | 9 | `counters` | Named counters (SQLite, PostgreSQL) | `name`, `value` | `name` | |
@@ -1602,7 +1596,6 @@ Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_s
 - **`locks.expires_at`** is epoch milliseconds, not a timestamp.
 - **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before `0002` gets version 1 and an empty stack.
 - **`processed_commands.result`** is the first run's result as JSON (§14.1); NULL on marks written before `0002`.
-- **`tenant_id`** is NULL for no tenant (§28.1).
 - **`schema_migrations`** is kept by the port's migration tool, under that tool's name and columns: Cloudflare's wrangler keeps `d1_migrations`, sqlx keeps `_sqlx_migrations`. One row per applied file. It is not in `schema/` or `columns.json`. A provider's `initialize()` applies the files it doesn't list (§24.4, §26.4).
 
 ### 27.2 Types per Dialect
@@ -1610,7 +1603,7 @@ Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_s
 | Kind | Columns | D1 and SQLite | PostgreSQL | Serverpod |
 |---|---|---|---|---|
 | UUID | `event_id`, `causation_id`, `correlation_id`, `command_causation_id`, `saga_id`, `source_uuid`, `command_id`, `last_seen`, `failed_event_id`, and `processed_events.event_id`, `dead_letters.event_id` | `TEXT`, lower case with hyphens | `uuid` | `uuid` (`UuidValue`) |
-| Text | names, types, `stream_id`, `status`, `current_step`, `failure_reason`, `tenant_id`, `holder` … | `TEXT` | `text` | `text` (`String`) |
+| Text | names, types, `stream_id`, `status`, `current_step`, `failure_reason`, `holder` … | `TEXT` | `text` | `text` (`String`) |
 | Integer | versions, positions, counts, `counters.value` | `INTEGER` | `bigint` | `bigint` (`int`) |
 | Auto-numbered | `events.position` (D1), `events.seq`, `dead_letters.id` | `INTEGER PRIMARY KEY AUTOINCREMENT` | `bigserial` | Serverpod's `id` |
 | Timestamp | `occurred_at`, `created_at`, `updated_at`, `processed_at`, `started_at`, `completed_at` | `TEXT`, ISO 8601 in UTC with milliseconds (`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`) | `timestamptz` | `timestamp without time zone`, in UTC (`DateTime`) |
@@ -1632,9 +1625,6 @@ Every `DomainEvent` and `Command` carries:
 |---|---|
 | `correlationId` | End-to-end trace ID. Shared by all events/commands in one business transaction. |
 | `causationId` | What caused this. Points to the ID of the parent command or event. `null` for root. |
-| `tenantId` | Optional (P6). The tenant the message belongs to, an opaque string. `null` = no tenant. Shared by all events/commands in one business transaction, like `correlationId`. |
-
-**What the framework does with a tenant:** it records it (on events, commands, streams and sagas) and passes it on (§28.2). **What it doesn't do:** it doesn't check it. Nothing in the framework knows who may act for a tenant: it does not authenticate the `x-tenant-id` header, does not filter loads, queries or catch-up by tenant, and does not stop a command for one tenant from loading an aggregate whose events carry another. The application enforces access: it checks the header against the caller before dispatch, and in its handlers and read models.
 
 ### 28.2 Propagation Chain
 
@@ -1652,8 +1642,6 @@ HTTP Request (x-request-id: corr-001)
 ```
 
 All events share `correlationId = corr-001`. `causationId` links each event to its cause.
-
-`tenantId` (P6) follows the same chain: the HTTP request's `x-tenant-id` sets the root command's, the `ExecutionContext` passes it to the events the command raises (§5.5), a saga's commands take the tenant of the event the saga handles (§13.1), and a `SagaTimeout` the saga's (§19.2). A saga keeps the `tenantId` of the event that started it, and a stream the `tenantId` of its first event. Without a header every message in the chain has `tenantId = null`.
 
 ### 28.3 CorrelationTrace
 
