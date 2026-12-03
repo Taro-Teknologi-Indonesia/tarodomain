@@ -1173,7 +1173,8 @@
       "bug_configs": [
         "SagaSave_bug"
       ],
-      "summary": "Two workers load one saga and each handles a different event; the second save conflicts, reloads and handles its event again, so both events are in the saga."
+      "summary": "Two workers load one saga and each handles a different event; the second save conflicts, reloads and handles its event again, so both events are in the saga.",
+      "file": "replay/p1-lost-saga-update.md"
     },
     {
       "id": "replay.p2-crash-after-dispatch",
@@ -1189,7 +1190,8 @@
       "bug_configs": [
         "SagaStep_bug"
       ],
-      "summary": "A saga dispatches its step's commands, crashes before the save, and the event is redelivered; the resent commands have the same IDs and are duplicates, so the step runs once."
+      "summary": "A saga dispatches its step's commands, crashes before the save, and the event is redelivered; the resent commands have the same IDs and are duplicates, so the step runs once.",
+      "file": "replay/p2-step-runs-twice.md"
     },
     {
       "id": "replay.p3-crash-between-append-and-mark",
@@ -1205,7 +1207,8 @@
       "bug_configs": [
         "RepeatMark_bug"
       ],
-      "summary": "An eventual command crashes around its commit and the client retries with the same command ID; the command changes state once."
+      "summary": "An eventual command crashes around its commit and the client retries with the same command ID; the command changes state once.",
+      "file": "replay/p3-repeat-mark.md"
     },
     {
       "id": "replay.p4-commit-out-of-id-order",
@@ -1221,7 +1224,8 @@
       "bug_configs": [
         "Cursor_bug"
       ],
-      "summary": "Two writers take event IDs in one order and commit in the other, and catch-up moves its cursor between the commits; both events are delivered."
+      "summary": "Two writers take event IDs in one order and commit in the other, and catch-up moves its cursor between the commits; both events are delivered.",
+      "file": "replay/p4-stranded-event.md"
     },
     {
       "id": "replay.p5-retry-after-lost-answer",

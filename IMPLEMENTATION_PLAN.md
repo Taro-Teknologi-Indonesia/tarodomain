@@ -173,8 +173,8 @@ Files: cases/README.md, cases/cases.json
 [x] README: a port's build fails when a case in the list has no test, or a test names a case that isn't listed
 Step S4.2 · Replay cases P1–P4
 Files: cases/replay/p1-lost-saga-update.md, cases/replay/p2-step-runs-twice.md, cases/replay/p3-repeat-mark.md, cases/replay/p4-stranded-event.md
-[ ] Each file is its TLA-ID counterexample written as test steps: the actors, each step in order, the crash or late commit, and the result the fix must give
-[ ] Each case's ID is in cases.json
+[x] Each file is its TLA-ID counterexample written as test steps: the actors, each step in order, the crash or late commit, and the result the fix must give
+[x] Each case's ID is in cases.json
 Step S4.3 · Conformance features
 Files: conformance/features/bank.feature, conformance/features/repeat.feature, conformance/features/tenant.feature, conformance/features/catch-up.feature
 [ ] Bank: open, deposit, transfer, a failed transfer that compensates, and the balance read model

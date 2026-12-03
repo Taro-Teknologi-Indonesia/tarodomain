@@ -19,6 +19,16 @@ The tests every TaroDomain port must have, one ID each, in [`cases.json`](cases.
 
 **Contract cases** test one interface or rule: a store against a real database, a pipeline or a saga handler with real stores. **Replay cases** run a TLA-ID counterexample (or, for P5 and P19, the scenario found in review) as a test: the same actors, the same steps, the crash or the late commit where the trace has it, and the result the fix must give. A replay case passes on a port with the fix and would fail without it.
 
+## Driving a replay
+
+A replay file gives the actors, a setup, and a table of steps in the order the counterexample takes them, then the result the fix must give and what happens without it. To run the steps in that order, a test needs to hold a run between two steps and to crash one:
+
+- **Real stores.** The runs share one database, as in production, so the race is on real rows and keys.
+- **Hold a run** with a wrapper around the store or bus it calls, which waits on a latch before or after a method (`sagaStore.load`, `sagaStore.save`, `UnitOfWork.commit` …) until the test releases it. Two runs on two tasks or threads, each held where the table says, give the interleaving.
+- **Crash a run** with the same wrapper, which throws an error nothing in the framework catches, at the step the table says. The run's memory is gone; what it committed stays. A redelivery is the test handing the same event, or the same command with the same ID, to a new run.
+
+A replay that needs no concurrency (P4, or P2's crash) runs its steps one after another, with no threads.
+
 ## The rule for a port
 
 **A port's build fails when a case in the list that applies to it has no test, or when a test names a case that isn't in the list.**
