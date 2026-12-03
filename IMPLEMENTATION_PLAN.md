@@ -81,9 +81,9 @@ Files: README.md, CHANGELOG.md
 [x] Say what the framework doesn't do: it records and passes the tenant, and the application enforces access
 Step S2.7 · Providers and entry points for v1.1
 Files: README.md, CHANGELOG.md
-[ ] §24.2: the PostgreSQL provider (Sequencer, leases in tarodomain_locks, a wake-up bus) beside D1 and local
-[ ] §24.4, §26.2 and §27.3: DynamoDB and Lambda move to an appendix marked "not maintained". DynamoDB has no global commit order, so P4 has no clean fix there
-[ ] §26.4 (new): container entry points. One image with a role (api, worker or migrate), GET /health, and SQS FIFO as the wake-up bus with one message group per correlation ID
+[x] §24.2: the PostgreSQL provider (Sequencer, leases in tarodomain_locks, a wake-up bus) beside D1 and local
+[x] §24.4, §26.2 and §27.3: DynamoDB and Lambda move to an appendix marked "not maintained". DynamoDB has no global commit order, so P4 has no clean fix there
+[x] §26.4 (new): container entry points. One image with a role (api, worker or migrate), GET /health, and SQS FIFO as the wake-up bus with one message group per correlation ID
 Step S2.8 · P7, P8: a stored compensation stack
 Files: README.md, CHANGELOG.md
 [ ] §13.5 and §17.1: the stack is saved with the saga, as step names, oldest first; each name maps to its factory, which is called at compensation time. Remove "NOT persisted — runtime only" (P7)

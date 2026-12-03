@@ -86,7 +86,7 @@ Version 1.0 | Language & Platform Agnostic
 │  idempotency stores, DeadLetterStore, UnitOfWork          │ │                 │
 ├───────────────────────────────────────────────────────────┤ │                 │
 │                 Platform Layer (provider)                 │ │                 │
-│  Cloudflare (D1/Queue/Cron) / AWS (DynamoDB/SQS) / Local  │ │                 │
+│  Cloudflare (D1/Queue/Cron) / PostgreSQL (SQS) / Local    │ │                 │
 └───────────────────────────────────────────────────────────┘ └─────────────────┘
 ```
 
@@ -277,7 +277,7 @@ Values are stored in lower case, so equality ignores case. An invalid UUID throw
 **Position** (P4): every event in the store has a `position`, an integer that increases in the order the events' appends commit. Loaded events carry it. Global and catch-up reads (`loadAll`, `loadStreamAfterEvent`) order by position and read only events that have one. An event ID cannot order these reads: an event takes its UUIDv7 ID when it is raised (§2.1), and its append commits later, so two commands can take IDs in one order and commit in the other. A reader that had moved past the later ID would never read the event that committed after it. A position is given when the append commits, or after it, and never below a position a reader can already see, so an event that commits late still lands after the cursor.
 
 - **Within a stream** the version orders events too, and positions agree with it: version `n + 1` commits after version `n` (§7.3), so it has the higher position.
-- **How a store gives positions** is the provider's (§24.3): the order must be the commit order, not the order IDs or sequence values were taken.
+- **How a store gives positions** is the provider's (§24.3, §24.4.1): the order must be the commit order, not the order IDs or sequence values were taken.
 
 **Stream ID conventions:**
 
@@ -294,6 +294,7 @@ interface EventStoreAdapter:
   loadStreamAfterEvent(streamId, afterEventId?, maxCount?) → SerializedEvent[]  // position > afterEventId's
   loadAll(fromEventId?, maxCount?) → SerializedEvent[]  // position > fromEventId's, ordered by position
   loadByCorrelationId(correlationId) → SerializedEvent[]
+  loadByIds(eventIds[]) → SerializedEvent[]  // in the order given; for the wake-up bus (§24.4.3)
   streamExists(streamId) → boolean
   getStreamVersion(streamId) → int
   getStreamMetadata(streamId) → StreamMetadata | null
@@ -638,7 +639,7 @@ interface EventHandler:
 |---|---|---|
 | **InMemoryEventBus** | Strong consistency | Synchronous dispatch. Fail-fast (throws on first handler error). |
 | **CloudflareQueueEventBus** | Eventual (CF) | `queue.sendBatch()` — enqueues SerializedEvent messages. Chunked at 100. |
-| **SqsEventBus** | Eventual (AWS) | SQS `SendMessageBatch` — chunked at 10. FIFO support with MessageGroupId. |
+| **SqsWakeUpBus** | Eventual (PostgreSQL) | SQS FIFO, after the commit: one `WakeUp` per correlation ID, holding event IDs, never the events (§24.4.3). |
 | **CronDispatcher** | Safety net | Pull-based. Reads events from event store that weren't dispatched (subscription cursor lag). |
 
 ### 10.4 InMemoryEventBus (Strong Consistency)
@@ -970,7 +971,7 @@ Read model SQL should be idempotent:
 
 ### 15.2 Eventual Consistency
 
-- `CloudflareQueueEventBus` / `SqsEventBus` — enqueue events, after the commit.
+- `CloudflareQueueEventBus` / `SqsWakeUpBus` — enqueue events, or a wake-up, after the commit.
 - `UnitOfWork` — the event append and the `processed_commands` mark in one write (§11.2, P3).
 - Lower latency (returns immediately after enqueue).
 - Projections/sagas update asynchronously via queue consumer.
@@ -1303,7 +1304,7 @@ class Container:
 
 ```
 interface Provider:
-  readonly type: 'cloudflare' | 'aws' | 'local'
+  readonly type: 'cloudflare' | 'postgres' | 'local'
 
   createEventStoreAdapter() → EventStoreAdapter
   createSnapshotStoreAdapter() → SnapshotStoreAdapter
@@ -1312,7 +1313,7 @@ interface Provider:
   createCommandIdempotencyStore() → CommandIdempotencyStore
   createDeadLetterStore() → DeadLetterStore
   createEventBus(config: { consistency, transport }) → EventBus
-  createUnitOfWork() → UnitOfWork | null  // used in both modes (§11.4). DynamoDB returns null, so its eventual mode still has P3
+  createUnitOfWork() → UnitOfWork | null  // used in both modes (§11.4). Only the unmaintained DynamoDB provider returns null (Appendix A)
   initialize?() → void  // migrations, table creation
 ```
 
@@ -1322,7 +1323,9 @@ interface Provider:
 |---|---|---|---|---|---|---|
 | LocalProvider | InMemory | InMemory | InMemory | InMemoryEventBus | InMemoryUnitOfWork | No-op |
 | CloudflareProvider (D1) | D1EventStoreAdapter | D1SnapshotStoreAdapter | D1SagaStoreAdapter | CloudflareQueueEventBus | D1UnitOfWork | D1 migrations |
-| AwsProvider (DynamoDB) | DynamoDbEventStoreAdapter | DynamoDbSnapshotStoreAdapter | DynamoDbSagaStoreAdapter | SqsEventBus | null | Table creation |
+| PostgresProvider | PostgresEventStoreAdapter | PostgresSnapshotStoreAdapter | PostgresSagaStoreAdapter | SqsWakeUpBus (§24.4.3) | PostgresUnitOfWork | `schema/postgres/` migrations |
+
+The maintained providers are these three. DynamoDB and Lambda are in Appendix A, not maintained.
 
 ### 24.3 D1EventStoreAdapter (SQLite)
 
@@ -1330,8 +1333,19 @@ interface Provider:
 - `loadStream`: `SELECT ... JOIN stream_events JOIN streams WHERE stream_uuid = ? AND stream_version > ?`.
 - `loadAll`: `SELECT ... WHERE position > ? ORDER BY position`, with the cursor's event ID resolved to its position (§18.1).
 - **Position** (P4): the `events` row's `INTEGER PRIMARY KEY AUTOINCREMENT` key. D1 has one writer: each batch runs and commits on its own, so a key is taken inside the batch that commits it, and key order is commit order.
+- Subscriptions: CRUD on `subscriptions` table.
 
-### 24.3.1 Positions on PostgreSQL
+### 24.4 PostgresProvider
+
+The provider for containers (§26.4), on PostgreSQL 16 or later. Its stores are tables in one database (schema in `schema/postgres/`), and its `UnitOfWork` is a database transaction, so both pipelines get one atomic write (§11.1, §11.2). Three parts have no counterpart on D1:
+
+- the **Sequencer**, which gives events their positions (§24.4.1);
+- **leases** in `tarodomain_locks`, so that one replica at a time runs each background job (§24.4.2);
+- the **wake-up bus**, the eventual-mode event bus (§24.4.3).
+
+`initialize()` applies the migrations in `schema/postgres/`; the `migrate` role runs it (§26.4).
+
+#### 24.4.1 Positions: the Sequencer
 
 PostgreSQL runs transactions side by side, and a sequence value is taken at insert, before the commit, so a `BIGSERIAL` key is not in commit order. Positions come from a **Sequencer** instead (P4):
 
@@ -1340,15 +1354,34 @@ PostgreSQL runs transactions side by side, and a sequence value is taken at inse
 3. The counter row's lock is held until the commit, so Sequencer transactions commit one at a time, in the order of the positions they give. A Sequencer only sees committed events, so every position is given after its event committed, and no reader sees position `p + 1` before `p`.
 
 One Sequencer runs at a time, under a lease. The lease saves work; correctness comes from the counter row's lock, so two Sequencers that overlap after a lease expires still give positions in commit order.
-- Subscriptions: CRUD on `subscriptions` table.
 
-### 24.4 DynamoDbEventStoreAdapter
+#### 24.4.2 Leases
 
-- `appendToStream`: `TransactWriteItems` (max 25 items — 1 stream update + 2N event items).
-- `loadStream`: `Query(stream_events, PK=stream_uuid, SK>fromVersion)` + `BatchGetItem(events)`.
-- `loadAll`: `Query(events, GSI=all-events-index, PK="ALL", SK>lastSeen)`. Still ordered by event ID: DynamoDB has no global commit order, so this adapter keeps P4 (§3.1).
-- Conditional writes: `ConditionExpression: 'stream_version = :expected'`.
-- TTL: native DynamoDB TTL on `processed_events`, `processed_commands`, `dead_letters`.
+**Table:** `tarodomain_locks` (PK: `name`), columns `name`, `owner`, `expires_at`.
+
+```
+interface LeaseStore:
+  acquire(name, owner, ttl) → boolean   // true: this owner holds the lease until now + ttl
+  renew(name, owner, ttl) → boolean     // false: the lease was lost
+  release(name, owner) → void
+```
+
+- **At SQL level:** `acquire` is `INSERT INTO tarodomain_locks (name, owner, expires_at) VALUES (?, ?, now() + ?) ON CONFLICT (name) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at WHERE tarodomain_locks.expires_at < now() OR tarodomain_locks.owner = EXCLUDED.owner`, and 1 row affected means acquired.
+- **Leased jobs:** the Sequencer (`sequencer`), the CronDispatcher (`cron-dispatcher`, §18.3) and the saga timeout scheduler (`saga-timeouts`, §19.1). Every `worker` replica tries each job on an interval; the one holding the lease runs it.
+- **A lease saves work; it is not a lock.** A replica that stalls past `expires_at` can run alongside the next holder. Each leased job is correct with two runs overlapping: the Sequencer through the counter row's lock (§24.4.1), catch-up through `processed_events` (§14.2), and the timeout scheduler through the versioned saga save (§9.1).
+
+#### 24.4.3 Wake-up bus
+
+The eventual-mode event bus. After the unit of work commits (§11.2), it sends one message to an SQS FIFO queue for each correlation ID among the committed events. The message wakes a `worker`; it does not carry the events:
+
+```
+WakeUp: { correlationId, eventIds: string[] }   // the committed events, in append order
+```
+
+- **MessageGroupId** = `correlationId`. SQS hands a group's messages out one at a time, in order, so the events of one business transaction, and of the saga it drives (§13.4), are handled in commit order and never by two workers at once. Different correlation IDs run in parallel.
+- **MessageDeduplicationId** = the first event ID, so a resend after a lost answer is dropped.
+- **The worker** loads the events from the event store by ID (`loadByIds`, §3.2), dispatches them to its `InMemoryEventBus` as the queue consumer does (§10.5), and deletes the message. On a retryable error it leaves the message, and SQS delivers it again after the visibility timeout.
+- **The store is the source of truth.** A message holds IDs only, so it stays small and never disagrees with what committed. A lost or failed send is caught up by the CronDispatcher from positions (§18.3).
 
 ---
 
@@ -1358,7 +1391,7 @@ One Sequencer runs at a time, under a lease. The lease saves work; correctness c
 
 ```ts
 TaroDomain.builder()
-  .useCloudflare({ env, ctx, provider? })        // or .useAws() / .useLocal() / .useProvider()
+  .useCloudflare({ env, ctx, provider? })        // or .usePostgres({ url, queueUrl }) / .useLocal() / .useProvider()
   .consistency('eventual', { transport: 'cloudflare_queue' })  // default for all commands
   .snapshotEvery(100)                              // global default
   .aggregate(BankAccount, a => a
@@ -1397,7 +1430,7 @@ class Framework:
 
 ---
 
-## 26. Worker Entry Points
+## 26. Entry Points
 
 ### 26.1 CloudflareWorker
 
@@ -1408,29 +1441,46 @@ class CloudflareWorker:
 ```
 
 - `fetch`: HTTP POST → command dispatch. Also: `GET /health`, `POST /migrate`.
-- **Tenant:** the `x-tenant-id` header sets the command's `tenantId` (P6). No header, no tenant: `tenantId` is null, and nothing derives one from the URL, the body or an auth token. An empty header counts as no header.
-- **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
-- **Answer:** the `CommandDispatchResult` (§4.2) as JSON, with `"status": "processed"` the first time. A repeated `x-command-id` is answered `200` with `"status": "duplicate"` and the stored result of the first run: the same `commandId` and `events` (§14.1, P5). A repeat is never an error answer.
 - `queue`: CF Queue consumer → event dispatch.
 - `scheduled`: Cron trigger → cron catch-up + saga timeout.
 
+**HTTP rules**, for every entry point that takes commands (also §26.4):
+
+- **Tenant:** the `x-tenant-id` header sets the command's `tenantId` (P6). No header, no tenant: `tenantId` is null, and nothing derives one from the URL, the body or an auth token. An empty header counts as no header.
+- **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
+- **Answer:** the `CommandDispatchResult` (§4.2) as JSON, with `"status": "processed"` the first time. A repeated `x-command-id` is answered `200` with `"status": "duplicate"` and the stored result of the first run: the same `commandId` and `events` (§14.1, P5). A repeat is never an error answer.
+
 ### 26.2 AwsLambda
 
-```
-class AwsLambda:
-  constructor(framework: Framework)
-  apiHandler: (APIGatewayEvent) → APIGatewayResult
-  queueHandler: (SQSEvent) → void
-  scheduledHandler: (EventBridgeEvent) → void
-```
+Moved to Appendix A.2, not maintained. For AWS, use the containers of §26.4.
 
 ### 26.3 Project Templates
 
 - `generateCloudflareWorkerTs()` → `worker.ts` content.
 - `generateWranglerToml()` → `wrangler.toml` content (D1, Queue, Cron bindings).
-- `generateAwsLambdaTs()` → Lambda handler content.
-- `generateAwsSamTemplate()` → SAM `template.yaml`.
+- `generateDockerfile()` → the one image of §26.4.
 - `generatePackageJson()`, `generateTsConfig()`.
+
+### 26.4 Containers
+
+One image runs every part of an application. Its **role** says which, from the `TARODOMAIN_ROLE` environment variable or the first argument:
+
+| Role | Runs | Exits |
+|---|---|---|
+| `api` | The HTTP server: `POST` command dispatch, with the same `x-command-id`, `x-tenant-id` and answer rules as §26.1, and `GET /health`. | Never |
+| `worker` | Long-polls the wake-up queue and dispatches events (§24.4.3). On intervals, under leases (§24.4.2): the Sequencer, the CronDispatcher and the saga timeout scheduler. Serves `GET /health`. | Never |
+| `migrate` | `provider.initialize()`: applies the migrations not yet in `schema_migrations`. | `0` when done, non-zero on failure |
+
+```
+class ContainerEntryPoint:
+  constructor(framework: Framework)
+  run(role: 'api' | 'worker' | 'migrate') → Promise<void>
+```
+
+- **`GET /health`:** `200` with `{ "status": "ok", "role": "<role>" }` when the database answers, `503` with `"status": "unavailable"` when it doesn't. It runs no migration and takes no lease.
+- **Port:** the `PORT` environment variable, default `8080`. The `worker` serves only `/health`.
+- **Deploying:** run `migrate` once per release, before the new `api` and `worker` replicas start. Any number of `api` and `worker` replicas may run: the lease decides which worker runs each background job, and FIFO message groups keep one correlation ID on one worker at a time.
+- **Wake-up queue:** an SQS FIFO queue, one message group per correlation ID (§24.4.3). Set its visibility timeout above the longest event handling, so a message is not handed to a second worker while the first still has it.
 
 ---
 
@@ -1459,15 +1509,6 @@ class AwsLambda:
 - `WITHOUT ROWID` on composite-PK tables (saves space, improves index performance).
 - `ON CONFLICT DO NOTHING/UPDATE` for idempotent inserts.
 - `db.batch(stmts)` for atomic multi-statement execution.
-
-### 27.3 DynamoDB Specifics
-
-- `events`: PK=`event_id`, GSIs for `all-events-index`, `correlation-id-index`, `causation-id-index`, `event-type-index`.
-- `streams`: PK=`stream_uuid`, `stream_version` attribute.
-- `stream_events`: PK=`stream_uuid`, SK=`stream_version` (number), GSI=`event-id-index`.
-- `sagas`: PK=`saga_key` (type#id), GSIs for `status-updated-index`, `correlation-id-index`.
-- TTL: `expires_at` attribute (epoch seconds) on `processed_events`, `processed_commands`, `dead_letters`.
-- `TransactWriteItems` for atomic appends (max 25 items).
 
 ---
 
@@ -1571,11 +1612,14 @@ Pure TypeScript types (no runtime):
 | **Event Bus** | Mechanism for dispatching events to handlers (sync or async). |
 | **GSI** | Global Secondary Index (DynamoDB). Used for non-key access patterns. |
 | **Idempotency** | Processing the same message twice produces the same result. |
+| **Lease** | A time-limited claim, in `tarodomain_locks`, that one replica runs a background job. Saves work; correctness never depends on it (§24.4.2). |
 | **Optimistic Concurrency** | Check version before update. If mismatch, throw and retry. |
+| **Position** | An event's place in commit order. Catch-up reads by position, never by event ID (§3.1). |
 | **Process Manager** | Long-running coordinator (saga). Reacts to events, dispatches commands. |
 | **Projection** | Read model builder. Consumes events, updates query-optimized tables. |
 | **Repository** | Abstraction for loading/saving aggregates. |
 | **Saga** | Long-running business process coordinated via events and commands. |
+| **Sequencer** | The PostgreSQL job that gives committed events their positions (§24.4.1). |
 | **Snapshot** | Cached aggregate state at a specific version. Speeds up replay. |
 | **Stream** | Sequence of events for a specific aggregate. Identified by `stream_uuid`. |
 | **Subscription** | Persistent cursor tracking which events a handler has processed. |
@@ -1583,3 +1627,40 @@ Pure TypeScript types (no runtime):
 | **Upcaster** | Function that transforms old event version to newer version on read. |
 | **UUIDv7** | Time-ordered UUID. Lexicographically sortable = chronological. |
 | **Value Object** | Object defined by its value, not identity. Immutable. |
+
+---
+
+## Appendix A. DynamoDB and Lambda (not maintained)
+
+**Not maintained.** These sections describe the `AwsProvider` (DynamoDB, `SqsEventBus`) and the Lambda entry point as they were before v1.1. They are kept for reference only: no port is required to offer them, the conformance features don't run against them, and the v1.1 fixes are not specified for them.
+
+- **P4 has no clean fix here.** DynamoDB has no global commit order: no key, counter or stream gives each committed event a position that a reader can trust not to be passed by a later commit. `loadAll` stays ordered by event ID, and an event can still be stranded behind a cursor.
+- **P3:** `createUnitOfWork()` returns null, so the append and the repeat mark are two writes.
+- **Instead:** for AWS, use the `PostgresProvider` (§24.4) with the container entry points (§26.4) and SQS FIFO.
+
+### A.1 DynamoDbEventStoreAdapter (was §24.4)
+
+- `appendToStream`: `TransactWriteItems` (max 25 items — 1 stream update + 2N event items).
+- `loadStream`: `Query(stream_events, PK=stream_uuid, SK>fromVersion)` + `BatchGetItem(events)`.
+- `loadAll`: `Query(events, GSI=all-events-index, PK="ALL", SK>lastSeen)`. Ordered by event ID, so this adapter keeps P4 (§3.1).
+- Conditional writes: `ConditionExpression: 'stream_version = :expected'`.
+- TTL: native DynamoDB TTL on `processed_events`, `processed_commands`, `dead_letters`.
+
+### A.2 AwsLambda
+
+```
+class AwsLambda:
+  constructor(framework: Framework)
+  apiHandler: (APIGatewayEvent) → APIGatewayResult
+  queueHandler: (SQSEvent) → void
+  scheduledHandler: (EventBridgeEvent) → void
+```
+
+### A.3 DynamoDB Schema (was §27.3)
+
+- `events`: PK=`event_id`, GSIs for `all-events-index`, `correlation-id-index`, `causation-id-index`, `event-type-index`.
+- `streams`: PK=`stream_uuid`, `stream_version` attribute.
+- `stream_events`: PK=`stream_uuid`, SK=`stream_version` (number), GSI=`event-id-index`.
+- `sagas`: PK=`saga_key` (type#id), GSIs for `status-updated-index`, `correlation-id-index`.
+- TTL: `expires_at` attribute (epoch seconds) on `processed_events`, `processed_commands`, `dead_letters`.
+- `TransactWriteItems` for atomic appends (max 25 items).
