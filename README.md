@@ -840,7 +840,7 @@ interface ProcessedEventStore:
 
 **`handle(event)` flow:**
 
-1. If terminal (`COMPLETED`/`FAILED`) → throw `SagaAlreadyCompletedError`.
+1. If terminal (`COMPLETED`/`FAILED`) → throw `SagaAlreadyCompletedError`, except a `continueWhen` or `completedWhen` event for a `FAILED` saga: that is a late step, handled as in §13.2 (P14).
 2. Find handlers via convention (priority: `completedWhen` > `compensateWhen` > `continueWhen` > `startsWhen`).
 3. If no handler found:
    - Fresh saga (`currentStep == null`) → throw `SagaNotStartedError`.
@@ -872,13 +872,20 @@ RUNNING + compensateWhen → COMPENSATING
 RUNNING + completedWhen → COMPLETED
 RUNNING + startsWhen → SagaAlreadyStartedError
 
-COMPENSATING + continueWhen → COMPENSATING (stays)
+COMPENSATING + continueWhen → COMPENSATING (stays): late step, held
 COMPENSATING + compensateWhen → COMPENSATING (stays)
-COMPENSATING + completedWhen → COMPLETED
+COMPENSATING + completedWhen → COMPENSATING (stays): late step, held
 
 COMPLETED + (any) → SagaAlreadyCompletedError
-FAILED + (any) → SagaAlreadyCompletedError
+FAILED + continueWhen → FAILED (stays): late step, undone
+FAILED + completedWhen → FAILED (stays): late step, undone
+FAILED + (other) → SagaAlreadyCompletedError
 ```
+
+A **late step** is one whose success is reported after the saga has started compensating, typically after a timeout (§19.1): its command was sent before compensation began and finished later.
+
+- **Held** (`COMPENSATING`, P13): the handler runs, so the step's compensation is registered (`registerCompensation`, §13.5), but none of the commands it returns are dispatched: the saga never moves forward again. `completedWhen` does not complete the saga. The step is compensated with the rest of the stack: its entry is now on top, and the handler goes on to compensate as for `compensateWhen` (§13.3), popping it first. Before this rule the handler's forward commands restarted a saga being compensated, and a late `completedWhen` completed it.
+- **Undone** (`FAILED`, P14): the saga has nothing left to compensate, but the late step did finish, so it must be undone. The handler runs only to learn which compensation it registers; it dispatches the commands of that entry's factory and nothing else, and the saga stays `FAILED`, unchanged. The commands' IDs are derived as for a stack entry (§2.2) at position 0, which no saved entry has. The event is not an error: it is marked processed and acked (§13.3). Before this rule it was rejected with `SagaAlreadyCompletedError` and acked, and the step was never undone.
 
 ### 13.3 SagaEventHandler
 

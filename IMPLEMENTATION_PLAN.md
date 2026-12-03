@@ -106,8 +106,8 @@ Files: README.md, CHANGELOG.md
 [x] §19.1: the lease saves work but doesn't make the saga correct; two runs overlapping after it expires are safe with the versioned save
 Step S2.12 · P13, P14: a late event after the timeout
 Files: README.md, CHANGELOG.md
-[ ] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen doesn't complete the saga. The step is compensated with the rest of the stack (P13)
-[ ] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a FAILED saga dispatches that step's compensation and nothing else, and the saga stays FAILED. The event is not an error (P14)
+[x] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen doesn't complete the saga. The step is compensated with the rest of the stack (P13)
+[x] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a FAILED saga dispatches that step's compensation and nothing else, and the saga stays FAILED. The event is not an error (P14)
 Step S2.13 · P15–P17: a nested strong command joins the unit of work
 Files: README.md, CHANGELOG.md
 [ ] §11.1 and §11.4: a command dispatched while a unit of work is active (a saga's command in strong mode) joins it: its pipeline doesn't begin, commit or roll back, and its writes commit with the outer command's or not at all (P15)
