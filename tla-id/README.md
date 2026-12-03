@@ -144,6 +144,10 @@ when the model's `X.cfgid` passes with the fix; it is *fixed* once its spec-text
 | P8 | A resumed compensation skips a step: popped and saved one at a time, its commands' IDs restart at index 0 and collide with an earlier one | `Compensation` | `Compensation_bug_ids` | `EveryFinishedStepCompensated` | fix modeled (ID from the stack entry); spec text S2.8 |
 | P9 | A failure overtakes the save of the step before it: step i+1 is dispatched before step i is saved, so its failure is handled on a saga without step i | `Compensation` | `Compensation_bug_early` | `EveryFinishedStepCompensated` | fix modeled (an early event is retried); spec text S2.9 |
 | P10 | A saga applies an event twice: a crash, or a second delivery, between the save and the processed mark | `Compensation` | `Compensation_bug_mark` | `EachStepCompensatedAtMostOnce` | fix modeled (save and mark in one write); spec text S2.10 |
+| P11 | A timeout fails a saga that has completed: the saga completes between the scheduler's query and its load, the SagaTimeout handler throws `SagaAlreadyCompletedError`, and §19.1 step 3 marks it FAILED | `Timeout` | `Timeout_bug_fail` | `EndsOnce` | fix modeled (a throw is logged, the saga left as it is); spec text S2.11 |
+| P12 | A saga is compensated and completes: the timeout dispatches its first compensation before it saves COMPENSATING (§13.3 step 6), and a late last event completes the saga in between | `Timeout` | `Timeout_bug_claim` | `CompletedNotCompensated` | fix modeled (the timeout saves COMPENSATING first); spec text S2.11 |
+| P13 | A late event restarts a timed-out saga: COMPENSATING + continueWhen runs the handler (§13.2), which dispatches the next step | `Timeout` | `Timeout_bug_late` | `NoRestart` | fix modeled (a late event registers its step and dispatches nothing forward); spec text S2.12 |
+| P14 | A step that finishes after the saga failed is never undone: its late event hits a FAILED saga and is acked (§13.1 step 1) | `Timeout` | `Timeout_bug_after` | `EveryFinishedStepCompensated` | fix modeled (the late step's compensation is dispatched); spec text S2.12 |
 
 P6 (tenant ID) is a missing feature, not a counterexample, so it has no row.
 
@@ -155,6 +159,20 @@ What the `Compensation` model also shows, with no row because nothing breaks:
   the design the plan chose; it needs P8's fix, popping all at once does not.
 - P10 is not specific to compensation. Every saga handler has the gap; `SagaSave` and `SagaStep` don't
   show it because handling an event there adds it to a set, which is the same done twice.
+
+What the `Timeout` model also shows:
+
+- Two scheduler runs that overlap after a lease expires break nothing once P1's versioned save and
+  P11–P14's fixes are in: the run that saves second conflicts, reloads, and finds the saga
+  compensating or ended. The lease saves work; it isn't what keeps the saga correct. `Timeout.cfgid`
+  reaches the overlap (the lease expires, a second run queries, and both load the saga) and passes.
+- Every finding here comes from a late event or a saga that ends between the query and the load,
+  not from the overlap. `Timeout_bug_fail` needs only one scheduler run.
+- §19.1 step 2.3, a saga type with no `compensateWhenSagaTimeout` (the scheduler calls
+  `sagaStore.fail` directly), is not modeled. That `fail` has P11's race too; Step S2.11 decides it.
+- The model keeps no version number. Each run has a `fresh` flag, which any other run's write clears,
+  and a save by a run that isn't fresh conflicts. A version only grows, so this is P1's check, and the
+  state space stays small enough for `MaxCrashes = 2`.
 
 ## Toolchain pins
 
