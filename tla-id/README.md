@@ -148,6 +148,9 @@ when the model's `X.cfgid` passes with the fix; it is *fixed* once its spec-text
 | P12 | A saga is compensated and completes: the timeout dispatches its first compensation before it saves COMPENSATING (§13.3 step 6), and a late last event completes the saga in between | `Timeout` | `Timeout_bug_claim` | `CompletedNotCompensated` | fix modeled (the timeout saves COMPENSATING first); spec text S2.11 |
 | P13 | A late event restarts a timed-out saga: COMPENSATING + continueWhen runs the handler (§13.2), which dispatches the next step | `Timeout` | `Timeout_bug_late` | `NoRestart` | fix modeled (a late event registers its step and dispatches nothing forward); spec text S2.12 |
 | P14 | A step that finishes after the saga failed is never undone: its late event hits a FAILED saga and is acked (§13.1 step 1) | `Timeout` | `Timeout_bug_after` | `EveryFinishedStepCompensated` | fix modeled (the late step's compensation is dispatched); spec text S2.12 |
+| P15 | A failed attempt leaves a saga's command committed: the strong command a saga dispatches begins and commits a unit of work of its own, so its events stay when the outer attempt rolls back | `NestedStrong` | `NestedStrong_bug_own` | `NothingFromFailedAttempt` | fix modeled (a nested command joins the active unit of work); spec text S2.13 |
+| P16 | A nested conflict drops the outer command's events: the nested pipeline's rollback discards the unit of work it shares with the outer command, it retries alone, and the outer commits the rest | `NestedStrong` | `NestedStrong_bug_retry` | `AllOrNothing` | fix modeled (a conflict inside an active unit of work goes to the outermost retry); spec text S2.13 |
+| P17 | A saga step runs zero times: the nested command's mark is written outside the unit of work (§11.1 step 3), so after a rollback the retried attempt skips the command as a repeat | `NestedStrong` | `NestedStrong_bug_mark` | `SagaStepRunsOnce` | fix modeled (the mark is in the unit of work); spec text S2.13 |
 
 P6 (tenant ID) is a missing feature, not a counterexample, so it has no row.
 
@@ -173,6 +176,22 @@ What the `Timeout` model also shows:
 - The model keeps no version number. Each run has a `fresh` flag, which any other run's write clears,
   and a save by a run that isn't fresh conflicts. A version only grows, so this is P1's check, and the
   state space stays small enough for `MaxCrashes = 2`.
+
+What the `NestedStrong` model also shows:
+
+- §11.1 and §11.4 don't say what `UnitOfWork.begin()` does while a unit of work is active. A nested
+  dispatch runs in a context scope of its own (§5.5), and the active unit of work lives in that
+  storage, so a port can read it either way. `Nest = "own"` is the reading that gives P15.
+- No setting makes the saga step run twice: P2's derived command IDs make the retried attempt's
+  dispatch a repeat. With a fresh UUIDv7 per dispatch, P15 would run it twice.
+- The saga's own versioned save (P1) conflicts inside C1's unit of work too. The model sends that
+  conflict to C1's withRetry in every config, which is P16's fix applied to the saga handler: §13.3's
+  reload and handle again can't run in place inside a unit of work it doesn't own.
+- C1's own mark is written after its commit, as §11.1 says, and that is fine: nothing rolls back
+  after the outermost commit. Only a nested command's mark has to move into the unit of work.
+
+Of the models of Steps S1.6–S1.8, none ran clean: `Compensation` found P8–P10, `Timeout` found
+P11–P14, and `NestedStrong` found P15–P17. Each passes with its fixes, in `X.cfgid`.
 
 ## Toolchain pins
 

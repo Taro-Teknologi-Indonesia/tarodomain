@@ -1,0 +1,267 @@
+------------------------ MODUL NestedStrong ------------------------
+(***************************************************************************)
+(* P7: nested strong-mode commands (README §5.5, §11.1, §11.4, §11.5,      *)
+(* §13.3, §14.1, §15.1). October's model #6, rewritten in TLA-ID.          *)
+(*                                                                         *)
+(* A command C1 runs in the strong pipeline (§11.1). Its handler appends   *)
+(* event E1 to stream A, and the InMemoryEventBus hands E1 to a saga in    *)
+(* the same call, inside C1's unit of work. The saga's handler (§13.3)     *)
+(* loads the saga, dispatches the step's command C2, and saves the saga.   *)
+(* C2 is a strong command too, so its dispatch runs the strong pipeline    *)
+(* again, nested inside C1's: it appends event E2 to stream B. Another     *)
+(* writer can commit to B (a command on the same aggregate) or to the saga *)
+(* row (a run handling another event of the same saga) at any time, so C2  *)
+(* or the saga save can conflict, and C1's withRetry (§11.5) runs the      *)
+(* whole attempt again.                                                    *)
+(*                                                                         *)
+(* The fixes of the models before this one are in place: a versioned saga  *)
+(* save (P1), and C2's ID derived from the saga and the event (P2), so a   *)
+(* retried attempt dispatches C2 under the same ID and the pipeline's      *)
+(* repeat check (§14.1) sees it.                                           *)
+(*                                                                         *)
+(* An attempt of C1:                                                       *)
+(*   Begin       = withRetry starts an attempt: UnitOfWork.begin, load A   *)
+(*   AppendA     = repo.save: E1 into the unit of work                     *)
+(*   SagaLoad    = publishAll: the saga handler loads the saga             *)
+(*   Dispatch    = C2's pipeline: the repeat check, and its begin          *)
+(*   InnerLoad   = C2's handler loads B                                    *)
+(*   InnerSave   = C2's repo.save: E2; a conflict if B moved on            *)
+(*   InnerCommit = C2's commit, when it has a unit of work of its own      *)
+(*   InnerMark   = C2's mark, when it is written after the commit          *)
+(*   SagaSave    = the saga's versioned save; a conflict if it moved on    *)
+(*   Commit      = C1's UnitOfWork.commit                                  *)
+(* Every write goes to the database at Commit, or at InnerCommit for C2's  *)
+(* own unit of work; a stream with a pending write is locked, so another   *)
+(* writer waits for it (a row lock, or D1's single writer).                *)
+(*                                                                         *)
+(* Nest: what C2's UnitOfWork.begin does while C1's is active. §11.1 and   *)
+(* §11.4 don't say; §5.5 keeps the active unit of work in the context      *)
+(* storage, and a nested dispatch runs in a scope of its own.              *)
+(*   "own"  - C2's pipeline begins a unit of work in its own scope and     *)
+(*            commits it when C2 is done, before C1 commits.               *)
+(*   "join" - the fix: C2 joins C1's unit of work. Its writes commit with  *)
+(*            C1's, or not at all.                                         *)
+(* InnerRetry: what C2's withRetry does with a conflict inside a joined    *)
+(* unit of work.                                                           *)
+(*   "inner" - §11.1 as written for C2's pipeline: rollback, which         *)
+(*             discards the unit of work C2 shares with C1, then retry C2. *)
+(*   "outer" - the fix: inside an active unit of work nothing is retried;  *)
+(*             the conflict goes up to C1's withRetry, which rolls the     *)
+(*             whole attempt back and runs it again.                       *)
+(* Mark: where C2's processed_commands mark is written.                    *)
+(*   "after"  - §11.1 step 3 as written: after C2's handler, outside the   *)
+(*              unit of work, so it stays when C1's attempt rolls back.    *)
+(*   "inside" - the fix: in the unit of work C2's events are in.           *)
+(***************************************************************************)
+MENGGUNAKAN HimpunanBilanganAsli
+
+KONSTANTA MaxAttempts,   \* attempts of C1's withRetry, and of C2's when it retries
+          MaxInterfere,  \* commits by the other writers, to B or the saga row
+          Nest,          \* "own" or "join"
+          InnerRetry,    \* "inner" or "outer"
+          Mark           \* "after" or "inside"
+
+ASUMSI DAN Nest DALAM {"own", "join"} DAN InnerRetry DALAM {"inner", "outer"}
+       DAN Mark DALAM {"after", "inside"}
+       DAN MaxAttempts DALAM BilanganAsli DAN MaxInterfere DALAM BilanganAsli
+
+Rows   == {"A", "B", "S"}        \* stream A, stream B, the sagas row
+Writes == Rows GABUNG {"M"}      \* M: C2's processed_commands mark
+Ended  == {"committed", "failed"}
+
+VARIABEL pc,        \* the step C1's run is at
+         attempt,   \* C1's attempts so far
+         iattempt,  \* C2's attempts in this attempt of C1
+         buf,       \* writes in C1's unit of work
+         ibuf,      \* writes in C2's own unit of work (Nest "own")
+         loaded,    \* loaded[x]: the version of row x the run read
+         ver,       \* ver[x]: the committed version of row x
+         marked,    \* C2's processed_commands mark is committed
+         interf,    \* commits by the other writers so far
+         aBy,       \* ghost: the attempt whose E1 is committed, 0 for none
+         sBy,       \* ghost: the attempt whose saga step is committed, 0 for none
+         bBy,       \* ghost: the attempt whose E2 is committed, 0 for none
+         bApplied   \* ghost: times C2's E2 was committed
+
+vars == <<pc, attempt, iattempt, buf, ibuf, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>>
+
+TypeOK ==
+    DAN pc DALAM {"begin", "appendA", "sagaLoad", "dispatch", "innerLoad", "innerSave",
+                  "innerCommit", "innerMark", "sagaSave", "commit", "committed", "failed"}
+    DAN attempt DALAM 0..MaxAttempts DAN iattempt DALAM 0..MaxAttempts
+    DAN buf BAGIAN DARI Writes DAN ibuf BAGIAN DARI Writes
+    DAN loaded DALAM [Rows KE BilanganAsli] DAN ver DALAM [Rows KE BilanganAsli]
+    DAN marked DALAM BOOLEAN DAN interf DALAM 0..MaxInterfere
+    DAN aBy DALAM 0..MaxAttempts DAN sBy DALAM 0..MaxAttempts DAN bBy DALAM 0..MaxAttempts
+    DAN bApplied DALAM BilanganAsli
+
+Init ==
+    DAN pc       = "begin"
+    DAN attempt  = 0
+    DAN iattempt = 0
+    DAN buf      = {}
+    DAN ibuf     = {}
+    DAN loaded   = [x DALAM Rows BERNILAI 0]
+    DAN ver      = [x DALAM Rows BERNILAI 0]
+    DAN marked   = SALAH
+    DAN interf   = 0
+    DAN aBy      = 0
+    DAN sBy      = 0
+    DAN bBy      = 0
+    DAN bApplied = 0
+
+\* Commit the writes w of attempt n.
+Apply(w, n) ==
+    DAN ver' = [x DALAM Rows BERNILAI JIKA x DALAM w MAKA ver[x] + 1 SELAINNYA ver[x]]
+    DAN aBy' = JIKA "A" DALAM w MAKA n SELAINNYA aBy
+    DAN sBy' = JIKA "S" DALAM w MAKA n SELAINNYA sBy
+    DAN bBy' = JIKA "B" DALAM w MAKA n SELAINNYA bBy
+    DAN bApplied' = JIKA "B" DALAM w MAKA bApplied + 1 SELAINNYA bApplied
+    DAN marked' = (marked ATAU "M" DALAM w)
+
+\* The attempt fails with a conflict: C1's withRetry rolls its unit of work
+\* back (and C2's own, if one is open), and starts the next attempt if it
+\* has one left. A conflict is retryable, so the last one fails C1.
+Retry ==
+    DAN buf' = {}
+    DAN ibuf' = {}
+    DAN pc' = JIKA attempt < MaxAttempts MAKA "begin" SELAINNYA "failed"
+    DAN <<attempt, iattempt, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+Begin ==
+    DAN pc = "begin"
+    DAN attempt' = attempt + 1
+    DAN iattempt' = 0
+    DAN buf' = {}
+    DAN loaded' = [loaded KECUALI !["A"] = ver["A"]]
+    DAN pc' = "appendA"
+    DAN <<ibuf, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+\* Only C1 writes A, so its append never conflicts.
+AppendA ==
+    DAN pc = "appendA"
+    DAN buf' = buf GABUNG {"A"}
+    DAN pc' = "sagaLoad"
+    DAN <<attempt, iattempt, ibuf, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+SagaLoad ==
+    DAN pc = "sagaLoad"
+    DAN loaded' = [loaded KECUALI !["S"] = ver["S"]]
+    DAN pc' = "dispatch"
+    DAN <<attempt, iattempt, buf, ibuf, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+\* C2's pipeline: a C2 already marked is a repeat, and is not run.
+Dispatch ==
+    DAN pc = "dispatch"
+    DAN pc' = JIKA marked MAKA "sagaSave" SELAINNYA "innerLoad"
+    DAN ibuf' = {}
+    DAN <<attempt, iattempt, buf, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+InnerLoad ==
+    DAN pc = "innerLoad"
+    DAN iattempt' = iattempt + 1
+    DAN loaded' = [loaded KECUALI !["B"] = ver["B"]]
+    DAN pc' = "innerSave"
+    DAN <<attempt, buf, ibuf, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+\* C2's append. With its own unit of work C2's withRetry retries it there;
+\* in a joined one, InnerRetry decides.
+InnerSave ==
+    DAN pc = "innerSave"
+    DAN MISALKAN w == {"B"} GABUNG (JIKA Mark = "inside" MAKA {"M"} SELAINNYA {})
+        HASILNYA
+        KONDISI ver["B"] = loaded["B"] DAN Nest = "own"
+                 HASILNYA DAN ibuf' = ibuf GABUNG w
+                          DAN pc' = "innerCommit"
+                          DAN <<buf, attempt, iattempt, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+           ATAU ver["B"] = loaded["B"]
+                 HASILNYA DAN buf' = buf GABUNG w
+                          DAN pc' = JIKA Mark = "after" MAKA "innerMark" SELAINNYA "sagaSave"
+                          DAN <<ibuf, attempt, iattempt, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+           ATAU iattempt < MaxAttempts DAN Nest = "own"
+                 \* rollback C2's own unit of work, and retry C2
+                 HASILNYA DAN ibuf' = {}
+                          DAN pc' = "innerLoad"
+                          DAN <<buf, attempt, iattempt, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+           ATAU iattempt < MaxAttempts DAN InnerRetry = "inner"
+                 \* rollback the unit of work C2 shares with C1, and retry C2
+                 HASILNYA DAN buf' = {}
+                          DAN pc' = "innerLoad"
+                          DAN <<ibuf, attempt, iattempt, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+           ATAU LAINNYA
+                 \* the conflict reaches C1's withRetry
+                 HASILNYA Retry
+
+\* C2's own unit of work commits, before C1's.
+InnerCommit ==
+    DAN pc = "innerCommit"
+    DAN Apply(ibuf, attempt)
+    DAN ibuf' = {}
+    DAN pc' = JIKA Mark = "after" MAKA "innerMark" SELAINNYA "sagaSave"
+    DAN <<attempt, iattempt, buf, loaded, interf>> TETAP
+
+\* §11.1 step 3: C2's mark, written straight to the database.
+InnerMark ==
+    DAN pc = "innerMark"
+    DAN marked' = BENAR
+    DAN pc' = "sagaSave"
+    DAN <<attempt, iattempt, buf, ibuf, loaded, ver, interf, aBy, sBy, bBy, bApplied>> TETAP
+
+\* The saga's versioned save (P1). A conflict goes up to C1's withRetry.
+SagaSave ==
+    DAN pc = "sagaSave"
+    DAN JIKA ver["S"] = loaded["S"]
+        MAKA DAN buf' = buf GABUNG {"S"}
+             DAN pc' = "commit"
+             DAN <<attempt, iattempt, ibuf, loaded, ver, marked, interf, aBy, sBy, bBy, bApplied>> TETAP
+        SELAINNYA Retry
+
+Commit ==
+    DAN pc = "commit"
+    DAN Apply(buf, attempt)
+    DAN buf' = {}
+    DAN pc' = "committed"
+    DAN <<attempt, iattempt, ibuf, loaded, interf>> TETAP
+
+\* Another writer commits to B or the saga row, unless C1 or C2 holds a
+\* pending write to it.
+Interfere ==
+    DAN pc TIDAK DALAM Ended
+    DAN interf < MaxInterfere
+    DAN ADA x DALAM {"B", "S"} SEHINGGA
+           DAN x TIDAK DALAM buf GABUNG ibuf
+           DAN ver' = [ver KECUALI ![x] = SEKARANG + 1]
+    DAN interf' = interf + 1
+    DAN <<pc, attempt, iattempt, buf, ibuf, loaded, marked, aBy, sBy, bBy, bApplied>> TETAP
+
+\* C1 has committed or failed: nothing left to do.
+Finished ==
+    DAN pc DALAM Ended
+    DAN vars TETAP
+
+Next ==
+    ATAU Begin ATAU AppendA ATAU SagaLoad ATAU Dispatch ATAU InnerLoad ATAU InnerSave
+    ATAU InnerCommit ATAU InnerMark ATAU SagaSave ATAU Commit ATAU Interfere ATAU Finished
+
+Spec == Init DAN SELALU [Next] ATAU STUTTERING vars
+
+-----------------------------------------------------------------------------
+\* Whether attempt n of C1 failed: a later one started, or it was the last.
+FailedAttempt(n) == n < attempt ATAU (n = attempt DAN pc = "failed")
+
+\* P7: nothing from a failed attempt is visible. No committed write comes
+\* from an attempt that rolled back.
+NothingFromFailedAttempt ==
+    SEMUA n DALAM {aBy, sBy, bBy} SELISIH {0} BERLAKU TIDAK FailedAttempt(n)
+
+\* P7: an attempt commits whole. Once C1 has committed or failed, its E1,
+\* the saga's step and C2's E2 are committed together, by one attempt, or
+\* not at all.
+AllOrNothing == pc DALAM Ended BERARTI (aBy = sBy DAN sBy = bBy)
+
+\* P7: the saga step runs once. C2's event is committed at most once, and
+\* once the saga has saved the step, C2's event is committed.
+SagaStepRunsOnce ==
+    DAN bApplied <= 1
+    DAN sBy # 0 BERARTI bApplied = 1
+=============================================================================

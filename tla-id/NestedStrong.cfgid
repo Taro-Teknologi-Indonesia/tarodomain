@@ -1,0 +1,11 @@
+SPESIFIKASI Spec
+KONSTANTA
+    MaxAttempts = 3
+    MaxInterfere = 2
+    Nest = "join"
+    InnerRetry = "outer"
+    Mark = "inside"
+INVARIAN TypeOK
+INVARIAN NothingFromFailedAttempt
+INVARIAN AllOrNothing
+INVARIAN SagaStepRunsOnce

@@ -1,0 +1,8 @@
+SPESIFIKASI Spec
+KONSTANTA
+    MaxAttempts = 3
+    MaxInterfere = 2
+    Nest = "own"
+    InnerRetry = "outer"
+    Mark = "inside"
+INVARIAN NothingFromFailedAttempt
