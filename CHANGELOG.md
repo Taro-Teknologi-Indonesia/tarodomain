@@ -2,6 +2,14 @@
 
 Changes to the TaroDomain specification. Each entry names the README sections it changes and, in brackets, the problem it fixes from the plan's Problems to fix table (P1, P2 …).
 
+## v2.0.1 (2026-12-03)
+
+No change to the specification or the schema.
+
+### Fixes
+
+- `tla-id/cek.sh` gives each config its own TLC state folder (`-metadir states/<config>`). TLC names that folder after the current second, so a config that started within a second of the one before failed with "that directory already exists". `make cek` failed in CI from time to time, though no model was wrong
+
 ## v2.0.0 (2026-12-03)
 
 ### Breaking

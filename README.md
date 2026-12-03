@@ -6,7 +6,7 @@
 
 **TaroDomain Framework — Complete Design Specification**
 
-Version 2.0.0 | Language & Platform Agnostic
+Version 2.0.1 | Language & Platform Agnostic
 
 ## Table of Contents
 
