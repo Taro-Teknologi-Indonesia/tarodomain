@@ -15,7 +15,7 @@
       "column": "id",
       "tables": "all",
       "who": "Serverpod",
-      "rule": "Serverpod gives every table it creates an id bigserial primary key. A Serverpod port's schema test ignores that column, and checks the primary key listed here as a unique key instead."
+      "rule": "Serverpod gives every table it creates an id bigserial primary key. On tarodomain_dead_letters it is the listed id, on tarodomain_events it stands in for seq, and on every other table the test ignores it and checks the listed primary key as a unique key instead. Serverpod's column types are in README \u00a727.2."
     }
   ],
   "files": {

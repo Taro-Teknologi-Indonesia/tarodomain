@@ -562,7 +562,7 @@ For DynamoDB, events > 12 per append (1 stream + 2N items) exceed the 25-item li
 
 **At adapter level:** `appendToStream` checks `expectedVersion === streamVersion` before appending.
 
-**At SQL level:** `UPDATE streams SET stream_version = ? WHERE stream_uuid = ? AND stream_version = ?` — 0 rows affected = conflict.
+**At SQL level:** `UPDATE streams SET version = ?, updated_at = ? WHERE stream_id = ? AND version = ?` — 0 rows affected = conflict. A new stream is `INSERT INTO streams`, where a primary-key violation is the conflict. The `events` key `(stream_id, stream_version)` rejects a stale append as well (§27.1).
 
 **At DynamoDB level:** `ConditionExpression: 'stream_version = :expected'` — `TransactionCanceledException` = conflict.
 
@@ -1410,15 +1410,15 @@ interface Provider:
 | Provider | Event Store | Snapshot | Saga | Event Bus (eventual) | UnitOfWork | Init |
 |---|---|---|---|---|---|---|
 | LocalProvider | InMemory | InMemory | InMemory | InMemoryEventBus | InMemoryUnitOfWork | No-op |
-| CloudflareProvider (D1) | D1EventStoreAdapter | D1SnapshotStoreAdapter | D1SagaStoreAdapter | CloudflareQueueEventBus | D1UnitOfWork | D1 migrations |
+| CloudflareProvider (D1) | D1EventStoreAdapter | D1SnapshotStoreAdapter | D1SagaStoreAdapter | CloudflareQueueEventBus | D1UnitOfWork | `schema/d1/` migrations |
 | PostgresProvider | PostgresEventStoreAdapter | PostgresSnapshotStoreAdapter | PostgresSagaStoreAdapter | SqsWakeUpBus (§24.4.3) | PostgresUnitOfWork | `schema/postgres/` migrations |
 
 The maintained providers are these three. DynamoDB and Lambda are in Appendix A, not maintained.
 
 ### 24.3 D1EventStoreAdapter (SQLite)
 
-- `appendToStream`: `db.batch([INSERT events, INSERT stream_events, UPDATE stream_version WHERE version = expected])`.
-- `loadStream`: `SELECT ... JOIN stream_events JOIN streams WHERE stream_uuid = ? AND stream_version > ?`.
+- `appendToStream`: `db.batch([UPDATE streams SET version = ? WHERE stream_id = ? AND version = expected (INSERT for a new stream), INSERT events ...])`.
+- `loadStream`: `SELECT ... FROM events WHERE stream_id = ? AND stream_version > ? ORDER BY stream_version`.
 - `loadAll`: `SELECT ... WHERE position > ? ORDER BY position`, with the cursor's event ID resolved to its position (§18.1).
 - **Position** (P4): the `events` row's `INTEGER PRIMARY KEY AUTOINCREMENT` key. D1 has one writer: each batch runs and commits on its own, so a key is taken inside the batch that commits it, and key order is commit order.
 - Subscriptions: CRUD on `subscriptions` table.
@@ -1445,16 +1445,16 @@ One Sequencer runs at a time, under a lease. The lease saves work; correctness c
 
 #### 24.4.2 Leases
 
-**Table:** `tarodomain_locks` (PK: `name`), columns `name`, `owner`, `expires_at`.
+**Table:** `tarodomain_locks` (PK: `name`), columns `name`, `holder`, `expires_at` (epoch milliseconds, §27.1).
 
 ```
 interface LeaseStore:
-  acquire(name, owner, ttl) → boolean   // true: this owner holds the lease until now + ttl
-  renew(name, owner, ttl) → boolean     // false: the lease was lost
-  release(name, owner) → void
+  acquire(name, holder, ttl) → boolean   // true: this holder holds the lease until now + ttl
+  renew(name, holder, ttl) → boolean     // false: the lease was lost
+  release(name, holder) → void
 ```
 
-- **At SQL level:** `acquire` is `INSERT INTO tarodomain_locks (name, owner, expires_at) VALUES (?, ?, now() + ?) ON CONFLICT (name) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at WHERE tarodomain_locks.expires_at < now() OR tarodomain_locks.owner = EXCLUDED.owner`, and 1 row affected means acquired.
+- **At SQL level:** `acquire` is `INSERT INTO tarodomain_locks (name, holder, expires_at) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at WHERE tarodomain_locks.expires_at < $4 OR tarodomain_locks.holder = EXCLUDED.holder`, with `$3` = now + ttl and `$4` = now, both in epoch milliseconds, and 1 row affected means acquired.
 - **Leased jobs:** the Sequencer (`sequencer`), the CronDispatcher (`cron-dispatcher`, §18.3) and the saga timeout scheduler (`saga-timeouts`, §19.1). Every `worker` replica tries each job on an interval; the one holding the lease runs it.
 - **A lease saves work; it is not a lock.** A replica that stalls past `expires_at` can run alongside the next holder. Each leased job is correct with two runs overlapping: the Sequencer through the counter row's lock (§24.4.1), catch-up through `processed_events` (§14.2), and the timeout scheduler through the versioned saga save (§9.1).
 
@@ -1574,29 +1574,50 @@ class ContainerEntryPoint:
 
 ## 27. Database Schema
 
-### 27.1 Tables (10 total)
+The tables are defined by the SQL files in [`schema/`](schema/README.md), one directory per dialect (`d1/`, `sqlite/`, `postgres/`), each applied in number order. [`schema/columns.json`](schema/columns.json) lists every column, key and index after the last file, and `schema/check.py` checks the files against it. This section summarizes them; where it and `schema/` differ, `schema/` is right.
 
-| # | Table | Purpose | Primary Key |
-|---|---|---|---|
-| 1 | `events` | Append-only event log | `event_id` (UUIDv7) |
-| 2 | `streams` | Stream metadata | `stream_uuid` (UNIQUE) |
-| 3 | `stream_events` | Event-to-stream mapping | `(stream_id, stream_version)` |
-| 4 | `snapshots` | Aggregate state cache | `(source_uuid, source_version)` |
-| 5 | `subscriptions` | Persistent cursor | `subscription_name` (UNIQUE) |
-| 6 | `processed_events` | Projection/saga idempotency | `(handler_name, handler_instance, event_id)` |
-| 7 | `sagas` | Process manager state | `(saga_type, saga_id)` |
-| 8 | `dead_letters` | Failed message quarantine | `id` (auto-increment) |
-| 9 | `processed_commands` | Command deduplication | `command_id` |
-| 10 | `schema_migrations` | Migration tracking | `(major, minor, patch)` |
+A released file never changes: a schema change is the next numbered file, in every directory (Schema).
 
-### 27.2 D1 (SQLite) Specifics
+### 27.1 Tables (11 total)
 
-- Timestamps: `TEXT` (ISO 8601 with ms, `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`).
-- Version numbers: `INTEGER`.
-- JSON: `TEXT` (no native JSON type).
-- `WITHOUT ROWID` on composite-PK tables (saves space, improves index performance).
-- `ON CONFLICT DO NOTHING/UPDATE` for idempotent inserts.
-- `db.batch(stmts)` for atomic multi-statement execution.
+Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *0002* marks the ones `0002_saga_version_result_tenant.sql` adds.
+
+| # | Table | Purpose | Columns | Primary key | Other keys and indexes |
+|---|---|---|---|---|---|
+| 1 | `events` | Append-only event log, with each event's stream and position | `seq` (SQLite, PostgreSQL), `position`, `event_id`, `stream_id`, `stream_category`, `stream_version`, `event_type`, `event_version`, `causation_id`, `correlation_id`, `command_causation_id`, `data`, `metadata`, `occurred_at`, `tenant_id` *0002* | D1: `position`. SQLite, PostgreSQL: `seq` | UNIQUE `event_id`; UNIQUE `(stream_id, stream_version)`; UNIQUE `position` (SQLite, PostgreSQL); index `(stream_category, position)`; index `(correlation_id, position)` on D1, `(correlation_id, seq)` elsewhere; index on `seq` WHERE `position IS NULL` (SQLite, PostgreSQL) |
+| 2 | `streams` | Stream metadata | `stream_id`, `version`, `created_at`, `updated_at`, `tenant_id` *0002* | `stream_id` | |
+| 3 | `snapshots` | Aggregate state cache | `source_uuid`, `source_version`, `source_type`, `data`, `metadata`, `created_at` | `(source_uuid, source_version)` | |
+| 4 | `subscriptions` | Persistent cursor | `subscription_name`, `stream_id`, `last_seen`, `last_position`, `created_at`, `failed_event_id`, `failed_attempts` | `subscription_name` | |
+| 5 | `processed_events` | Projection/saga idempotency | `handler_name`, `handler_instance` (`''` for none), `event_id`, `processed_at` | `(handler_name, handler_instance, event_id)` | index `processed_at` |
+| 6 | `sagas` | Process manager state | `saga_type`, `saga_id`, `correlation_id`, `state`, `status`, `current_step`, `failure_reason`, `started_at`, `updated_at`, `completed_at`, `version` *0002*, `compensations` *0002*, `tenant_id` *0002* | `(saga_type, saga_id)` | index `correlation_id`; index `(status, updated_at)` |
+| 7 | `dead_letters` | Failed message quarantine | `id`, `handler_name`, `event_id`, `event_type`, `payload`, `error_code`, `error_message`, `attempts`, `created_at` | `id` (auto-numbered, never reused) | index `(event_id, handler_name)` |
+| 8 | `processed_commands` | Command deduplication | `command_id`, `command_type`, `handler_name`, `processed_at`, `result` *0002* | `command_id` | index `processed_at` |
+| 9 | `counters` | Named counters (SQLite, PostgreSQL) | `name`, `value` | `name` | |
+| 10 | `locks` | Leases for background jobs (§24.4.2) | `name`, `holder`, `expires_at` | `name` | |
+| 11 | `schema_migrations` | Which files of `schema/` a database has applied | the migration tool's | the migration tool's | |
+
+- **`events`** holds the stream mapping too: `(stream_id, stream_version)` is unique, which is how a stale writer is caught (§7.3). There is no `stream_events` table. `position` is the event's place in commit order (§3.1, P4). On D1 it is the AUTOINCREMENT key, since D1 has one writer (§24.3). On SQLite and PostgreSQL `seq` is the insert-order key and `position` is NULL until the Sequencer gives it (§24.4.1); the partial index finds those rows.
+- **`counters`** has one row, `event-position`, the Sequencer's counter; `0002` adds it. D1 has no Sequencer and no `counters` table.
+- **`locks.expires_at`** is epoch milliseconds, not a timestamp.
+- **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before `0002` gets version 1 and an empty stack.
+- **`processed_commands.result`** is the first run's result as JSON (§14.1); NULL on marks written before `0002`.
+- **`tenant_id`** is NULL for no tenant (§28.1).
+- **`schema_migrations`** is kept by the port's migration tool, under that tool's name and columns: Cloudflare's wrangler keeps `d1_migrations`, sqlx keeps `_sqlx_migrations`. One row per applied file. It is not in `schema/` or `columns.json`. A provider's `initialize()` applies the files it doesn't list (§24.4, §26.4).
+
+### 27.2 Types per Dialect
+
+| Kind | Columns | D1 and SQLite | PostgreSQL | Serverpod |
+|---|---|---|---|---|
+| UUID | `event_id`, `causation_id`, `correlation_id`, `command_causation_id`, `saga_id`, `source_uuid`, `command_id`, `last_seen`, `failed_event_id`, and `processed_events.event_id`, `dead_letters.event_id` | `TEXT`, lower case with hyphens | `uuid` | `uuid` (`UuidValue`) |
+| Text | names, types, `stream_id`, `status`, `current_step`, `failure_reason`, `tenant_id`, `holder` … | `TEXT` | `text` | `text` (`String`) |
+| Integer | versions, positions, counts, `counters.value` | `INTEGER` | `bigint` | `bigint` (`int`) |
+| Auto-numbered | `events.position` (D1), `events.seq`, `dead_letters.id` | `INTEGER PRIMARY KEY AUTOINCREMENT` | `bigserial` | Serverpod's `id` |
+| Timestamp | `occurred_at`, `created_at`, `updated_at`, `processed_at`, `started_at`, `completed_at` | `TEXT`, ISO 8601 in UTC with milliseconds (`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`) | `timestamptz` | `timestamp without time zone`, in UTC (`DateTime`) |
+| Epoch ms | `locks.expires_at` | `INTEGER` | `bigint` | `bigint` (`int`) |
+| JSON | `data`, `metadata`, `state`, `payload`, `result`, `compensations` | `TEXT` | `jsonb` | `json` |
+
+- **D1 and SQLite:** `WITHOUT ROWID` on tables whose key isn't an auto-numbered integer. `ON CONFLICT DO NOTHING/UPDATE` for idempotent inserts. On D1, `db.batch(stmts)` is the atomic multi-statement write.
+- **Serverpod** creates the tables from its model files rather than from `schema/postgres/`, so it gets the types its model types map to. Every Serverpod table also has an `id bigserial` primary key: on `dead_letters` it is the listed `id`, on `events` it stands in for `seq`, and on every other table it is an extra column, and the listed primary key is a unique key instead. A Serverpod port's schema test checks the `postgres` entries of `columns.json` with this table's Serverpod types (`allowed_extras` there).
 
 ---
 
@@ -1710,7 +1731,7 @@ Pure TypeScript types (no runtime):
 | **Saga** | Long-running business process coordinated via events and commands. |
 | **Sequencer** | The PostgreSQL job that gives committed events their positions (§24.4.1). |
 | **Snapshot** | Cached aggregate state at a specific version. Speeds up replay. |
-| **Stream** | Sequence of events for a specific aggregate. Identified by `stream_uuid`. |
+| **Stream** | Sequence of events for a specific aggregate. Identified by `stream_id`. |
 | **Subscription** | Persistent cursor tracking which events a handler has processed. |
 | **UnitOfWork** | Transaction boundary. Collects writes, commits atomically. |
 | **Upcaster** | Function that transforms old event version to newer version on read. |

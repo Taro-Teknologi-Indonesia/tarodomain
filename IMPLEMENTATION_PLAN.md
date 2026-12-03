@@ -163,8 +163,8 @@ Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
 [x] Every port's schema test reads columns.json through its spec/ submodule. The rule and how the test compares are in schema/README.md; the tests themselves land in each port
 Step S3.4 · §27 rewritten
 Files: README.md, CHANGELOG.md
-[ ] §27.1: the eleven tables with columns, keys and indexes, pointing at schema/. stream_events is gone; counters, locks and schema_migrations are defined (Schema)
-[ ] §27.2: the types per dialect: D1 and SQLite, PostgreSQL, Serverpod (Schema)
+[x] §27.1: the eleven tables with columns, keys and indexes, pointing at schema/. stream_events is gone; counters, locks and schema_migrations are defined (Schema)
+[x] §27.2: the types per dialect: D1 and SQLite, PostgreSQL, Serverpod (Schema)
 Phase S4 · Shared tests and release
 Step S4.1 · Case list
 Files: cases/README.md, cases/cases.json
