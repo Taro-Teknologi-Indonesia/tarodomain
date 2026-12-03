@@ -1,5 +1,5 @@
 Spec plan
-Repo: tarodomain. Every fix lands here first, so this plan runs before the ports. It ends with tag v1.1.0, which every port then moves its spec/ submodule to.
+Repo: tarodomain. Every fix lands here first, so this plan runs before the ports. It ends with tag v2.0.0, which every port then moves its spec/ submodule to.
 Phase S1 · TLA-ID models
 Step S1.1 · TLA-ID toolchain
 Files: tla-id/Makefile, tla-id/cek.sh, tla-id/.gitignore, tla-id/README.md, .github/workflows/tla-id.yml
@@ -47,6 +47,13 @@ Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/NestedStrong
 [x] Model a saga dispatching inside the outer command's unit of work, a conflict in the inner command, and the outer retry
 [x] Check: nothing from a failed attempt is visible, and the retried attempt doesn't run the saga step twice (P7)
 [x] A counterexample is recorded as in Step S1.6, and Findings says which of the S1.6–S1.8 models ran clean
+Step S1.9 · P18 model: a strong-mode saga's next step
+Files: tla-id/StrongSaga.tlaid, tla-id/StrongSaga.cfgid, tla-id/StrongSaga_bug_order.cfgid, tla-id/StrongSaga_bug_overlay.cfgid, tla-id/README.md
+[ ] A saga with two steps, in strong mode. Command C1's event E1 starts the saga, which dispatches step 1's command C2. C2 runs nested in C1's unit of work (P15), and its event E2 reaches the saga in the same call, while E1's handling is still in §13.3 step 6. E2's handling dispatches step 2's command C3 the same way, and C3's event E3 completes the saga
+[ ] StrongSaga_bug_order finds a counterexample: the handler dispatches before it saves (§13.3 steps 6 and 7), so E2 finds the saga not yet saved: no saga at all after the start, which step 4 skips, or a step behind after a later step, which is early (P9). Either way C1 never sees the saga complete (P18)
+[ ] StrongSaga_bug_overlay finds a counterexample: the handler saves first, but a load inside the unit of work reads only committed rows, as a D1 batch does when nothing keeps its pending rows; E2 misses the save the same way
+[ ] StrongSaga.cfgid passes: the handler saves first and loads see the unit's own writes. With no other writer, C1's attempt commits with the saga COMPLETED; with one, its conflict reruns the whole attempt (P16)
+[ ] Findings: a P18 row in tla-id/README.md
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save
@@ -114,6 +121,28 @@ Files: README.md, CHANGELOG.md
 [x] §11.1 and §11.5: inside an active unit of work nothing is retried in place. A conflict, in a nested command or in a saga's versioned save, goes up to the outermost withRetry, which rolls the whole attempt back and runs it again (P16)
 [x] §11.1 step 3 and §14.1: a nested command's processed_commands mark is written in the unit of work its events are in, so a rolled-back attempt leaves no mark (P17)
 [x] §5.5: a nested scope inherits the active unit of work rather than replacing it; say so beside the context storage rule
+Step S2.14 · P18: inside a unit of work the saga saves first
+Files: README.md, CHANGELOG.md
+[ ] §13.3: when the handler has joined an active unit of work (a strong command's, §11.1), it finishes the event, the save and the mark of step 7, before it dispatches (step 6). Compensation does the same per entry: it saves the pop, then dispatches the entry's commands. A dispatch that fails rolls the save back with the rest of the unit, so the reason to dispatch first doesn't apply there (P18)
+[ ] §11.4: a read inside a unit of work sees the unit's own writes. A transaction already does. On D1, whose writes wait in one batch until the commit, the unit of work keeps each saga row it holds, and sagaStore.load reads that row before the database; the next save expects the held row's version (P18)
+[ ] §13.3 Early events: inside a unit of work an event is no longer early because of the nesting. One that still is fails the command, and the outermost withRetry doesn't retry it, since it retries only conflicts (§11.5)
+Step S2.15 · P19: an early event waits for a while, not forever
+Files: README.md, CHANGELOG.md
+[ ] §13.1: each saga type has earlyEventWindow, default 15 minutes, set beside steps and stepOf (P19)
+[ ] §13.3 Early events: an early event is retried only while now − event.occurredAt is under the window. After that the handler dead-letters it (§21.1) with code SAGA_EVENT_EARLY and acks it, unmarked, so a replay of the dead letter handles it once the step before it is saved (P19)
+[ ] §18.3: catch-up moves its cursor past a dead-lettered early event instead of stopping at it, so one saga can't hold up the subscription (P19)
+[ ] §10.5: the window must be longer than a crashed handling of the step before takes to be redelivered, and the queue's own retry limit and delay must last it, or the platform drops the message first (on Cloudflare Queues, max_retries and retry_delay)
+[ ] §13.3: a saga left waiting on a dead-lettered event is ended by its timeout (§19.1). A replay after that finds it compensating or failed and handles the event as a late step (P13, P14)
+Step S2.16 · P14: a late step's commands get IDs of their own
+Files: README.md, CHANGELOG.md
+[ ] §2.2: a third derivation, for the commands that undo a late step on a FAILED saga: name = "<sagaType>/<sagaId>/late/<stepName>/<index>", and bytes 0–5 the saga's startedAt. It names no stack position, so no port has to count positions from 1 to stay clear of a real entry (P14)
+[ ] Test vector: the compensating command's inputs, with late in place of compensate/1 → 019b76da-a800-76ae-bbae-7d0b71e24743
+[ ] §13.2 Undone: the IDs are derived for a late step (§2.2), no longer "at position 0"
+Step S2.17 · v2.0.0: declared steps checked, breaking changes listed
+Files: README.md, CHANGELOG.md
+[ ] §13.1 and §25: building the app fails with a configuration error, SAGA_STEPS_UNDECLARED, when a saga type has no steps, or when an event that one of its continueWhen, compensateWhen or completedWhen handlers takes has no step in stepOf. The starting event and SagaTimeout need none. §22.2 lists the code (P9)
+[ ] CHANGELOG: "Unreleased (v1.1.0)" becomes "Unreleased (v2.0.0)", with a Breaking section first: saga types declare steps and stepOf (P9); the saga store's save is versioned and carries the compensation stack, so SagaRecord and SagaSaveInput change (P1, P7); schema 0002 (Schema); a repeated command answers 200 duplicate, not 409 (P5); a nested strong command joins the unit of work (P15)
+[ ] README: the version line, and "v1.1" in Appendix A's note, become v2.0; Step S4.5 releases v2.0.0
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
@@ -158,8 +187,8 @@ Files: conformance/package.json, conformance/cucumber.mjs, conformance/steps/htt
 [ ] Cucumber.js; settings BASE_URL and MODE (strong or eventual), which pick the scenarios
 [ ] Eventual checks poll for up to 10 s until the read model catches up
 [ ] README: what every port's bank example serves: POST /commands/{name}, GET /balances/{accountId}, GET /trace/{correlationId}, GET /health
-Step S4.5 · Release v1.1.0
+Step S4.5 · Release v2.0.0
 Files: README.md, CHANGELOG.md
-[ ] Version line to v1.1.0, and the changelog dated
+[ ] Version line to v2.0.0, and the changelog dated
 [ ] make cek, the schema check and the case list are green in CI
-[ ] Tag v1.1.0
+[ ] Tag v2.0.0
