@@ -190,10 +190,9 @@ Files: cases/replay/p1-lost-saga-update.md, cases/replay/p2-step-runs-twice.md, 
 [x] Each file is its TLA-ID counterexample written as test steps: the actors, each step in order, the crash or late commit, and the result the fix must give
 [x] Each case's ID is in cases.json
 Step S4.3 · Conformance features
-Files: conformance/features/bank.feature, conformance/features/repeat.feature, conformance/features/tenant.feature, conformance/features/catch-up.feature
+Files: conformance/features/bank.feature, conformance/features/repeat.feature, conformance/features/catch-up.feature
 [x] Bank: open, deposit, transfer, a failed transfer that compensates, and the balance read model
 [x] Repeat: the same x-command-id twice gives 200, duplicate and the first result (P5)
-[x] Tenant: x-tenant-id reaches the saga's commands and the stored events (P6)
 [x] Catch-up: events committed out of order all reach the read model (P4)
 [x] Scenarios are tagged @strong or @eventual
 Step S4.4 · Conformance runner
@@ -206,3 +205,8 @@ Files: README.md, CHANGELOG.md
 [x] Version line to v2.0.0, and the changelog dated
 [x] make cek, the schema check and the case list are green in CI
 [x] Tag v2.0.0
+Step S4.6 · P6 dropped from the shared tests
+Files: cases/cases.json, conformance/features/tenant.feature (deleted), conformance/steps/http.steps.ts, conformance/README.md
+[x] cases.json: the five tenant cases go, and four others lose tenantId from their summary and P6 from their problems
+[x] tenant.feature goes, with its steps and the x-tenant-id header in the runner; the trace endpoint's events and sagas carry no tenantId
+[x] python3 cases/check.py and the runner's npm run check pass

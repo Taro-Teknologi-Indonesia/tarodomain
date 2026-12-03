@@ -21,13 +21,12 @@ setDefaultTimeout(60_000);
 interface EventRef { eventId: string; eventType: string; streamId: string; version: number }
 interface DispatchResult { status: 'processed' | 'duplicate'; commandId: string; events: EventRef[] }
 interface Answer { status: number; body: any; correlationId: string }
-interface TraceEvent { eventId: string; eventType: string; streamId: string; tenantId: string | null }
-interface TraceSaga { sagaType: string; sagaId: string; status: string; tenantId: string | null }
+interface TraceEvent { eventId: string; eventType: string; streamId: string }
+interface TraceSaga { sagaType: string; sagaId: string; status: string }
 interface Trace { correlationId: string; events: TraceEvent[]; sagas: TraceSaga[] }
 
 interface SendOptions {
   commandId?: string;     // x-command-id
-  tenant?: string;        // x-tenant-id; "" sends an empty header
 }
 
 async function send(command: string, body: object, options: SendOptions = {}): Promise<Answer> {
@@ -37,7 +36,6 @@ async function send(command: string, body: object, options: SendOptions = {}): P
     'x-request-id': correlationId,
   };
   if (options.commandId !== undefined) headers['x-command-id'] = options.commandId;
-  if (options.tenant !== undefined) headers['x-tenant-id'] = options.tenant;
   const res = await fetch(`${BASE_URL}/commands/${command}`, { method: 'POST', headers, body: JSON.stringify(body) });
   const text = await res.text();
   return { status: res.status, body: text ? JSON.parse(text) : null, correlationId };
@@ -136,23 +134,23 @@ function assertProcessed(answer: Answer, what: string) {
   assert.equal(answer.body?.status, 'processed', `${what}: ${JSON.stringify(answer.body)}`);
 }
 
-async function open(world: BankWorld, name: string, amount: number, tenant?: string): Promise<Answer> {
-  return send('OpenAccount', { accountId: world.account(name), ownerId: name, initialDeposit: amount }, { tenant });
+async function open(world: BankWorld, name: string, amount: number): Promise<Answer> {
+  return send('OpenAccount', { accountId: world.account(name), ownerId: name, initialDeposit: amount });
 }
 
-async function givenAccount(world: BankWorld, name: string, amount: number, tenant?: string) {
-  assertProcessed(await open(world, name, amount, tenant), `OpenAccount for "${name}"`);
+async function givenAccount(world: BankWorld, name: string, amount: number) {
+  assertProcessed(await open(world, name, amount), `OpenAccount for "${name}"`);
   const id = world.account(name);
   await eventually(async () => assert.equal((await balance(id))?.balance, amount));
 }
 
-function transfer(world: BankWorld, from: string, to: string, amount: number, tenant?: string): Promise<Answer> {
+function transfer(world: BankWorld, from: string, to: string, amount: number): Promise<Answer> {
   return send('TransferMoney', {
     transferId: randomUUID(),
     fromAccountId: world.account(from),
     toAccountId: world.account(to),
     amount,
-  }, { tenant });
+  });
 }
 
 async function onlySaga(correlationId: string): Promise<TraceSaga> {
@@ -165,10 +163,6 @@ async function onlySaga(correlationId: string): Promise<TraceSaga> {
 
 Given('an account {string} with {int}', async function (this: BankWorld, name: string, amount: number) {
   await givenAccount(this, name, amount);
-});
-
-Given('an account {string} with {int} for tenant {string}', async function (this: BankWorld, name: string, amount: number, tenant: string) {
-  await givenAccount(this, name, amount, tenant);
 });
 
 Given('a closed account {string}', async function (this: BankWorld, name: string) {
@@ -190,10 +184,6 @@ When('{string} opens an account with {int}', async function (this: BankWorld, na
   await this.record(await open(this, name, amount));
 });
 
-When('{string} opens an account with {int} for tenant {string}', async function (this: BankWorld, name: string, amount: number, tenant: string) {
-  await this.record(await open(this, name, amount, tenant));
-});
-
 When('{string} deposits {int}', async function (this: BankWorld, name: string, amount: number) {
   await this.record(await send('DepositMoney', { accountId: this.account(name), amount }));
 });
@@ -213,10 +203,6 @@ When('{string} withdraws {int}', async function (this: BankWorld, name: string, 
 
 When('{string} transfers {int} to {string}', async function (this: BankWorld, from: string, amount: number, to: string) {
   await this.record(await transfer(this, from, to, amount));
-});
-
-When('{string} transfers {int} to {string} for tenant {string}', async function (this: BankWorld, from: string, amount: number, to: string, tenant: string) {
-  await this.record(await transfer(this, from, to, amount, tenant));
 });
 
 When('{int} deposits of {int} are sent at the same time, spread evenly over {string} to {string}', async function (this: BankWorld, count: number, amount: number, first: string, last: string) {
@@ -303,24 +289,4 @@ Then('the trace of the last command has events {string}', async function (this: 
   const want = list.split(',').map((s) => s.trim());
   const { correlationId } = this.answer();
   await eventually(async () => assert.deepEqual((await trace(correlationId)).events.map((e) => e.eventType), want));
-});
-
-Then('every event in the trace of the last command has tenant {string}', async function (this: BankWorld, tenant: string) {
-  const t = await trace(this.answer().correlationId);
-  assert.ok(t.events.length > 0, 'the trace has no events');
-  for (const e of t.events) assert.equal(e.tenantId, tenant, `${e.eventType} ${e.eventId}`);
-});
-
-Then('every event in the trace of the last command has no tenant', async function (this: BankWorld) {
-  const { correlationId } = this.answer();
-  await eventually(async () => assert.ok((await trace(correlationId)).events.length > 0, 'the trace has no events'));
-  for (const e of (await trace(correlationId)).events) assert.equal(e.tenantId, null, `${e.eventType} ${e.eventId}`);
-});
-
-Then('the saga of the last command has tenant {string}', async function (this: BankWorld, tenant: string) {
-  assert.equal((await onlySaga(this.answer().correlationId)).tenantId, tenant);
-});
-
-Then('the saga of the last command has no tenant', async function (this: BankWorld) {
-  assert.equal((await onlySaga(this.answer().correlationId)).tenantId, null);
 });

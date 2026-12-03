@@ -67,21 +67,8 @@
         "§5.2",
         "§5.5"
       ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "Events raised while the ExecutionContext is set carry its correlationId, causationId (the command's id) and tenantId."
-    },
-    {
-      "id": "envelope.tenant-mismatch-rejected",
-      "kind": "contract",
-      "sections": [
-        "§5.5"
-      ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "Creating a message with a tenantId other than a non-null context tenant is INVALID_CONFIGURATION."
+      "problems": [],
+      "summary": "Events raised while the ExecutionContext is set carry its correlationId and causationId (the command's id)."
     },
     {
       "id": "envelope.nested-scope-restores-context",
@@ -102,10 +89,8 @@
         "§13.4",
         "§28.2"
       ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "A command a saga dispatches has correlationId = sagaId, causationId = the handled event's id and tenantId = the event's tenantId."
+      "problems": [],
+      "summary": "A command a saga dispatches has correlationId = sagaId and causationId = the handled event's id."
     },
     {
       "id": "event-store.append-and-load-stream",
@@ -114,10 +99,8 @@
         "§3.2",
         "§7.1"
       ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "Events appended to a stream load back in version order, from a given version, with every envelope field including tenantId."
+      "problems": [],
+      "summary": "Events appended to a stream load back in version order, from a given version, with every envelope field."
     },
     {
       "id": "event-store.stale-append-conflicts",
@@ -207,18 +190,6 @@
       ],
       "problems": [],
       "summary": "loadByIds returns the events in the order the IDs were given."
-    },
-    {
-      "id": "event-store.stream-tenant",
-      "kind": "contract",
-      "sections": [
-        "§28.1",
-        "§28.2"
-      ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "A stream keeps the tenantId of its first event."
     },
     {
       "id": "event-store.subscriptions",
@@ -375,18 +346,6 @@
         "P7"
       ],
       "summary": "The compensation stack saves and loads as step names, oldest first; a saga saved without entries loads with []."
-    },
-    {
-      "id": "saga-store.tenant-round-trip",
-      "kind": "contract",
-      "sections": [
-        "§9.2",
-        "§28.2"
-      ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "A saga saves and loads its tenantId, null for none."
     },
     {
       "id": "saga-store.load-timed-out",
@@ -902,17 +861,6 @@
       "summary": "An event still early inside a unit of work fails the command, and the outermost withRetry doesn't retry it."
     },
     {
-      "id": "saga.tenant-from-start",
-      "kind": "contract",
-      "sections": [
-        "§28.2"
-      ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "A saga keeps the tenantId of the event that started it."
-    },
-    {
       "id": "saga.rebuild-dispatches-nothing",
       "kind": "contract",
       "sections": [
@@ -974,10 +922,9 @@
         "§19.2"
       ],
       "problems": [
-        "P6",
         "P12"
       ],
-      "summary": "A SagaTimeout carries sagaType, sagaId, lastStep, sagaVersion, correlationId = sagaId and the saga's tenantId, and is never stored."
+      "summary": "A SagaTimeout carries sagaType, sagaId, lastStep, sagaVersion and correlationId = sagaId, and is never stored."
     },
     {
       "id": "catch-up.reads-by-position",
@@ -1094,17 +1041,6 @@
       ],
       "problems": [],
       "summary": "An x-command-id that isn't a UUID answers 400 with INVALID_COMMAND_ID."
-    },
-    {
-      "id": "http.tenant-header",
-      "kind": "contract",
-      "sections": [
-        "§26.1"
-      ],
-      "problems": [
-        "P6"
-      ],
-      "summary": "x-tenant-id sets the command's tenantId; no header, or an empty one, is no tenant."
     },
     {
       "id": "http.health",

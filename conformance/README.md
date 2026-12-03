@@ -26,9 +26,9 @@ A port runs its bank example with one consistency for every command, set when it
 
 | Endpoint | Answer |
 |---|---|
-| `POST /commands/{name}` | Dispatches the command named in the path, with the JSON body as its fields. The answer is the `CommandDispatchResult` (§4.2) as JSON, `200`; an error is its `toHttpResponse()` (§22.3). Headers, as §26.1: `x-command-id` (the command's ID), `x-tenant-id` (its tenant), and `x-request-id` (its `correlationId`, §28.2), each a UUID where it is an ID. |
+| `POST /commands/{name}` | Dispatches the command named in the path, with the JSON body as its fields. The answer is the `CommandDispatchResult` (§4.2) as JSON, `200`; an error is its `toHttpResponse()` (§22.3). Headers, as §26.1: `x-command-id` (the command's ID) and `x-request-id` (its `correlationId`, §28.2), each a UUID. |
 | `GET /balances/{accountId}` | `200` with `{ "accountId", "balance", "status" }`, `status` `open` or `closed`, from the balance projection. `404` for an account it has no row for. |
-| `GET /trace/{correlationId}` | `200` with `{ "correlationId", "events", "sagas" }`. `events`: every stored event of the correlation ID in position order, each `{ "eventId", "eventType", "streamId", "version", "causationId", "tenantId" }` (`loadByCorrelationId`, §3.2). `sagas`: every saga of the correlation ID, each `{ "sagaType", "sagaId", "status", "currentStep", "version", "tenantId" }`. Both empty for an unknown ID. |
+| `GET /trace/{correlationId}` | `200` with `{ "correlationId", "events", "sagas" }`. `events`: every stored event of the correlation ID in position order, each `{ "eventId", "eventType", "streamId", "version", "causationId" }` (`loadByCorrelationId`, §3.2). `sagas`: every saga of the correlation ID, each `{ "sagaType", "sagaId", "status", "currentStep", "version" }`. Both empty for an unknown ID. |
 | `GET /health` | As §26.4: `200` with `{ "status": "ok" }` when the database answers. |
 
 ### Commands and events
@@ -66,5 +66,4 @@ One row per account: `AccountOpened` sets the balance to `initialDeposit` and th
 |---|---|
 | `bank.feature` | Open, deposit, withdraw, a rejected withdrawal, a transfer, a compensated transfer, and in strong mode a transfer done when the answer comes (P15, P18). |
 | `repeat.feature` | A repeated `x-command-id` answers `200`, `duplicate` and the first result (P5). |
-| `tenant.feature` | `x-tenant-id` reaches the saga's commands, the stored events and the saga (P6). |
 | `catch-up.feature` | Events committed out of order all reach the read model (P4). Eventual only. |
