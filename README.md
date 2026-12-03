@@ -669,14 +669,23 @@ Separate worker that consumes from the queue:
 
 1. `ConcurrencyChecker.withRetry()`.
 2. Inside retry:
-   1. `ExecutionContext.set()`.
-   2. `handler.handle(command)`.
-      - `repo.save()` → `eventStore.appendToStream()` (immediate, atomic on its own).
-      - `eventBus.publishAll()` (`QueueEventBus` — enqueue).
-   3. `ExecutionContext.clear()`.
-3. Idempotency: check before, mark after.
+   1. Idempotency check: `commandIdempotency.exists(commandId)`; a processed command is a repeat, and nothing below runs.
+   2. `UnitOfWork.begin()`.
+   3. `ExecutionContext.set()`.
+   4. `handler.handle(command)`.
+      - `repo.save()` → `eventStore.appendToStream()` (collected by the unit of work).
+      - `eventBus.publishAll()` (`QueueEventBus`): while a unit of work is active the events are held, not enqueued.
+   5. `ExecutionContext.clear()`.
+   6. Mark: the `processed_commands` row for the command (§14.1), collected by the unit of work.
+   7. `UnitOfWork.commit()`: the events and the mark are one atomic write (a transaction, or one D1 batch).
+   8. After the commit: enqueue the held events.
+   9. On failure before the commit: `UnitOfWork.rollback()`, and the held events are dropped.
 
-No `UnitOfWork` — event append is atomic on its own. Queue enqueue is separate. If enqueue fails, events are in store — cron catches up.
+**The append and the mark are one write** (P3). If they were two writes, a run that crashed after the append and before the mark would leave events and no mark, and the client's retry, with the same command ID, would pass the check and append the events again. In one write a crash leaves both or neither. Two runs of the same command that both pass the check race on `processed_commands`' primary key: the second commit fails on the key, writes nothing, and the run treats the command as a repeat, as the check in step 2.1 does.
+
+**Publish after commit.** The bus never publishes an event that did not commit, so a rolled-back attempt, or one that lost the race on the mark, sends nothing. If the enqueue in step 8 fails, or the run dies before it, the events are in the store and the cron dispatcher catches up (§18.3).
+
+The unit of work here holds the append and the mark only: projections and sagas run later, in the queue consumer (§10.5), each with its own idempotency (§14.2).
 
 ### 11.3 Per-Command Consistency Override
 
@@ -701,7 +710,10 @@ Projections/sagas registered on `strongEventBus` only — the queue consumer wor
 
 ### 11.4 UnitOfWork
 
-Part of the Persistence layer (§1.2): the transaction boundary over the stores. The strong pipeline begins, commits and rolls it back.
+Part of the Persistence layer (§1.2): the transaction boundary over the stores. A provider offers a unit of work in both modes, and both pipelines begin, commit and roll it back:
+
+- **Strong** (§11.1): everything the command writes, its events and the projections and sagas the in-memory bus runs.
+- **Eventual** (§11.2): the append and the `processed_commands` mark only (P3). Nothing else joins it, and the queue bus holds its events until the commit.
 
 ```
 interface UnitOfWork:
@@ -893,7 +905,9 @@ interface CommandIdempotencyStore:
 
 **TTL:** 7-day retention (D1: scheduled cleanup. DynamoDB: native TTL).
 
-**Pipeline integration:** Check before dispatch, mark after successful save. Re-check on each retry.
+**Pipeline integration:** Check before dispatch, and re-check on each retry. In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). Inside that write the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing appended, and the run treats the command as a repeat.
+
+- **At SQL level:** `INSERT INTO processed_commands (command_id, ...) VALUES (?, ...)` is one statement of the batch or transaction that appends the events; a primary-key violation on it is the repeat.
 
 ### 14.2 Projection/Saga Idempotency
 
@@ -925,8 +939,8 @@ Read model SQL should be idempotent:
 
 ### 15.2 Eventual Consistency
 
-- `CloudflareQueueEventBus` / `SqsEventBus` — enqueue events.
-- No `UnitOfWork` — event append is atomic on its own.
+- `CloudflareQueueEventBus` / `SqsEventBus` — enqueue events, after the commit.
+- `UnitOfWork` — the event append and the `processed_commands` mark in one write (§11.2, P3).
 - Lower latency (returns immediately after enqueue).
 - Projections/sagas update asynchronously via queue consumer.
 - Cron dispatcher is the safety net (reads from event store, catches up).
@@ -1262,7 +1276,7 @@ interface Provider:
   createCommandIdempotencyStore() → CommandIdempotencyStore
   createDeadLetterStore() → DeadLetterStore
   createEventBus(config: { consistency, transport }) → EventBus
-  createUnitOfWork() → UnitOfWork | null
+  createUnitOfWork() → UnitOfWork | null  // used in both modes (§11.4). DynamoDB returns null, so its eventual mode still has P3
   initialize?() → void  // migrations, table creation
 ```
 

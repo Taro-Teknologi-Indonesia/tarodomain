@@ -61,9 +61,9 @@ Files: README.md, CHANGELOG.md
 [x] State the rule the ports already follow: a saga handler is deterministic for a given event and state
 Step S2.3 · P3: the repeat mark in eventual mode
 Files: README.md, CHANGELOG.md
-[ ] §11.2 and §14.1: in eventual mode the events and the processed_commands mark are one atomic write (a transaction, or one D1 batch), and the bus publishes only after it commits (P3)
-[ ] §11.4: a provider offers a unit of work in both modes; eventual mode uses it for the append and the mark only
-[ ] Remove the caveat that a crash between append and mark runs a command twice
+[x] §11.2 and §14.1: in eventual mode the events and the processed_commands mark are one atomic write (a transaction, or one D1 batch), and the bus publishes only after it commits (P3)
+[x] §11.4: a provider offers a unit of work in both modes; eventual mode uses it for the append and the mark only
+[x] Remove the caveat that a crash between append and mark runs a command twice
 Step S2.4 · P4: positions in commit order
 Files: README.md, CHANGELOG.md
 [ ] §3.1 and §18.1: every event has a position in commit order; a cursor's event ID resolves to its position, and catch-up reads after it (P4)
