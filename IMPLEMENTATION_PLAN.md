@@ -153,9 +153,9 @@ Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_re
 [x] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
 Step S3.2 · SQLite and PostgreSQL schema
 Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
-[ ] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
-[ ] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result and compensations on PostgreSQL) (Schema)
-[ ] SQLite's events key is checked as D1's is. PostgreSQL's 0002 adds events.position (BIGINT, NULL until the Sequencer gives it, UNIQUE), a partial index on the rows WHERE position IS NULL, and the counters table with its event-position row; existing events get positions in their current order (P4) (Schema)
+[x] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
+[x] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result and compensations on PostgreSQL) (Schema)
+[x] SQLite's events key is checked as D1's is. Found: Rust's SQLite and PostgreSQL 0001 already have events.position (NULL until the Sequencer gives it, UNIQUE), seq as the insert-order key, a partial index on the rows WHERE position IS NULL, and the counters table. 0002 adds the event-position row, starting after the highest position; events still NULL get positions from the Sequencer in insert order (P4) (Schema)
 Step S3.3 · Machine-readable schema and its check
 Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
 [ ] columns.json: each table's columns in order, with the type per dialect, nullability, default, the primary key, unique keys and indexes, plus the allowed extras (Serverpod's id) (Schema)

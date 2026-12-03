@@ -5,8 +5,8 @@ The SQL every TaroDomain store runs on, one directory per database dialect. The 
 | Directory | Database | Used by |
 |---|---|---|
 | `d1/` | Cloudflare D1 | the Cloudflare provider (§24.3) |
-| `sqlite/` | SQLite | a port's SQLite store (from Step S3.2) |
-| `postgres/` | PostgreSQL 16 or later | the PostgreSQL provider (§24.4) (from Step S3.2) |
+| `sqlite/` | SQLite | a port's SQLite store |
+| `postgres/` | PostgreSQL 16 or later | the PostgreSQL provider (§24.4) |
 
 ## File naming
 
@@ -15,7 +15,7 @@ The SQL every TaroDomain store runs on, one directory per database dialect. The 
 | File | Change |
 |---|---|
 | `0001_init.sql` | The schema as of spec v1.0.0. Copied byte for byte from tarodomain-rust. |
-| `0002_saga_version_result_tenant.sql` | For spec v2.0.0: `sagas.version` (P1), `sagas.compensations` (P7), `processed_commands.result` (P5), and `tenant_id` on events, streams and sagas (P6). On PostgreSQL also event positions (P4). |
+| `0002_saga_version_result_tenant.sql` | For spec v2.0.0: `sagas.version` (P1), `sagas.compensations` (P7), `processed_commands.result` (P5), and `tenant_id` on events, streams and sagas (P6). On SQLite and PostgreSQL also the `event-position` counter row the Sequencer locks (P4). |
 
 Each file's statements end with a semicolon at the end of a line, so a port can split a file into statements without parsing SQL.
 
