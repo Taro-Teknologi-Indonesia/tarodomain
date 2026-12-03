@@ -43,9 +43,9 @@ Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/Timeout_bug_fail.cfgid
 [x] Check: a saga is compensated or failed once, never both, and a late event after the timeout doesn't restart it (P7)
 [ ] A counterexample is recorded as in Step S1.6: a _bug config, a Findings row, a Problems to fix row, a Phase S2 step and boxes in the port plans
 Step S1.8 · P7 model: nested strong-mode commands (#6)
-Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/README.md
-[ ] Model a saga dispatching inside the outer command's unit of work, a conflict in the inner command, and the outer retry
-[ ] Check: nothing from a failed attempt is visible, and the retried attempt doesn't run the saga step twice (P7)
+Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/NestedStrong_bug_own.cfgid, tla-id/NestedStrong_bug_retry.cfgid, tla-id/NestedStrong_bug_mark.cfgid, tla-id/README.md
+[x] Model a saga dispatching inside the outer command's unit of work, a conflict in the inner command, and the outer retry
+[x] Check: nothing from a failed attempt is visible, and the retried attempt doesn't run the saga step twice (P7)
 [ ] A counterexample is recorded as in Step S1.6, and Findings says which of the S1.6–S1.8 models ran clean
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
@@ -108,6 +108,12 @@ Step S2.12 · P13, P14: a late event after the timeout
 Files: README.md, CHANGELOG.md
 [ ] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen does not complete the saga. The step is compensated with the rest of the stack (P13)
 [ ] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a saga that FAILED dispatches that step's compensation, and nothing else; the saga stays FAILED. The event is not an error (P14)
+Step S2.13 · P15–P17: a nested strong command joins the unit of work
+Files: README.md, CHANGELOG.md
+[ ] §11.1 and §11.4: a command dispatched while a unit of work is active (a saga's command in strong mode) joins it: its pipeline doesn't begin, commit or roll back, and its writes commit with the outer command's or not at all (P15)
+[ ] §11.1 and §11.5: inside an active unit of work nothing is retried in place. A conflict, in a nested command or in a saga's versioned save, goes up to the outermost withRetry, which rolls the whole attempt back and runs it again (P16)
+[ ] §11.1 step 3 and §14.1: a nested command's processed_commands mark is written in the unit of work its events are in, so a rolled-back attempt leaves no mark (P17)
+[ ] §5.5: the active unit of work is inherited by a nested scope, not replaced; say it beside the context storage rule
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
