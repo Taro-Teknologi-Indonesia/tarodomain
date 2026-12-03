@@ -70,9 +70,9 @@ Files: README.md, CHANGELOG.md
 [x] §24.3: on D1 the position is the AUTOINCREMENT key, since D1 has one writer. On PostgreSQL a Sequencer gives positions to committed events from the event-position counter (P4)
 Step S2.5 · P5: answering a repeat
 Files: README.md, CHANGELOG.md
-[ ] §14.1: the mark keeps the first result: the command ID, and each event's ID, type, stream ID and version (P5)
-[ ] §26.1: a repeated x-command-id is answered 200 with "status": "duplicate" and the stored result (P5)
-[ ] §22.2: COMMAND_ALREADY_PROCESSED is never an HTTP answer and is not retryable
+[x] §14.1: the mark keeps the first result: the command ID, and each event's ID, type, stream ID and version (P5)
+[x] §26.1: a repeated x-command-id is answered 200 with "status": "duplicate" and the stored result (P5)
+[x] §22.2: COMMAND_ALREADY_PROCESSED is never an HTTP answer and is not retryable
 Step S2.6 · P6: tenant ID
 Files: README.md, CHANGELOG.md
 [ ] §2.1, §2.2 and §28.1: an optional tenantId on events and commands, beside correlationId (P6)

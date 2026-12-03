@@ -362,6 +362,14 @@ interface CommandDispatcher:
   canDispatch(command) → boolean
 ```
 
+```
+CommandDispatchResult: { status: 'processed' | 'duplicate', commandId, events: EventRef[] }
+EventRef: { eventId, eventType, streamId, version }
+```
+
+- `processed`: this dispatch ran the handler; `events` are the events it appended, in order.
+- `duplicate`: the command ID was already processed (§14.1). The handler did not run, and `events` are the ones the first run appended, read from its stored result (P5). A command a saga resends after a redelivery (§13.3) gets this answer too, and the saga carries on.
+
 ### 4.3 CommandRegistry
 
 Maps command classes to handlers. Also maps command type names to classes (for deserialization from queue messages).
@@ -901,14 +909,28 @@ Factory is called at compensation time (not registration time) — saga state is
 ```
 interface CommandIdempotencyStore:
   exists(commandId) → boolean
-  markProcessed(commandId, commandType, handlerName) → void  // idempotent
+  markProcessed(commandId, commandType, handlerName, result) → void  // idempotent
+  getResult(commandId) → CommandResult | null   // the first run's result
   getProcessedAt(commandId) → Date | null
   count(handlerName?) → int
   list(handlerName, options?) → ProcessedCommand[]
   deleteOld(olderThan) → int
 ```
 
-**TTL:** 7-day retention (D1: scheduled cleanup. DynamoDB: native TTL).
+```
+CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, eventType, streamId, version } (§4.2)
+```
+
+**The mark keeps the first result** (P5). The `processed_commands` row stores, in its `result` column (JSON), the command ID and each appended event's ID, type, stream ID and version, in append order. It is written once, with the mark, and never changed. A repeat of the command is answered from it, so a client that retries after losing the first answer gets the same answer it missed: the IDs and versions of the events its command produced, not an error. The result holds no event data; a caller who needs the events loads them by ID.
+
+**A repeat** is found in one of two places, and both give `CommandDispatchResult { status: 'duplicate', events: result.events }` (§4.2):
+
+- the check before dispatch finds the mark: the pipeline reads `getResult(commandId)`;
+- in eventual mode, the key rejects the mark because another run marked the command first (§11.2): the pipeline reads that run's result the same way.
+
+`COMMAND_ALREADY_PROCESSED` may signal a repeat inside the pipeline, for example from an adapter whose insert hit the key, but the pipeline always turns it into the `duplicate` result. It never reaches a caller or an HTTP answer, and it is not retryable: a retry would find the same mark (§22.2).
+
+**TTL:** 7-day retention (D1: scheduled cleanup. DynamoDB: native TTL). After it a repeated command ID is not recognised and runs again.
 
 **Pipeline integration:** Check before dispatch, and re-check on each retry. In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). Inside that write the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing appended, and the run treats the command as a repeat.
 
@@ -1204,11 +1226,13 @@ Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter.
 
 ### 22.2 Error Codes
 
-**Domain (19 codes):**
-`INVALID_EVENT_ID`, `INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`, `AGGREGATE_ALREADY_EXISTS`, `AGGREGATE_NOT_FOUND`, `INVALID_AGGREGATE_STATE`, `COMMAND_VALIDATION`, `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID`, `INVALID_COMMAND_CAUSATION_ID`, `SAGA_ALREADY_COMPLETED`, `SAGA_ALREADY_STARTED`, `SAGA_NOT_STARTED`, `COMPENSATION_FAILED`, `SAGA_TIMEOUT`, `INVALID_SAGA_TRANSITION`, `VALUE_OBJECT_INVALID`, `INCOMPARABLE_VALUE`, `VALUE_OBJECT_CONSTRUCTION_FAILED`.
+**Domain (20 codes):**
+`COMMAND_ALREADY_PROCESSED`, `INVALID_EVENT_ID`, `INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`, `AGGREGATE_ALREADY_EXISTS`, `AGGREGATE_NOT_FOUND`, `INVALID_AGGREGATE_STATE`, `COMMAND_VALIDATION`, `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID`, `INVALID_COMMAND_CAUSATION_ID`, `SAGA_ALREADY_COMPLETED`, `SAGA_ALREADY_STARTED`, `SAGA_NOT_STARTED`, `COMPENSATION_FAILED`, `SAGA_TIMEOUT`, `INVALID_SAGA_TRANSITION`, `VALUE_OBJECT_INVALID`, `INCOMPARABLE_VALUE`, `VALUE_OBJECT_CONSTRUCTION_FAILED`.
 
-**Concurrency (3 codes):**
-`OPTIMISTIC_CONCURRENCY`, `COMMAND_ALREADY_PROCESSED`, `CONCURRENT_MODIFICATION`.
+**Concurrency (2 codes):**
+`OPTIMISTIC_CONCURRENCY`, `CONCURRENT_MODIFICATION`.
+
+`COMMAND_ALREADY_PROCESSED` is a domain code, so it is not retryable. It is never an HTTP answer: the pipeline turns it into a `duplicate` result (§14.1, P5).
 
 **Infrastructure (18 codes):**
 `EVENT_STORE_ERROR`, `EVENT_APPEND_FAILED`, `EVENT_LOAD_FAILED`, `STREAM_NOT_FOUND`, `SNAPSHOT_STORE_ERROR`, `SNAPSHOT_LOAD_FAILED`, `SNAPSHOT_SAVE_FAILED`, `EVENT_BUS_ERROR`, `EVENT_PUBLISH_FAILED`, `EVENT_HANDLER_FAILED`, `SAGA_STORE_ERROR`, `PROJECTION_ERROR`, `PROJECTION_HANDLER_FAILED`, `PROJECTION_IDEMPOTENCY_VIOLATION`, `QUEUE_ERROR`, `SERIALIZATION_ERROR`, `OPERATION_TIMEOUT`, `DEAD_LETTER`.
@@ -1379,6 +1403,8 @@ class CloudflareWorker:
 ```
 
 - `fetch`: HTTP POST → command dispatch. Also: `GET /health`, `POST /migrate`.
+- **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
+- **Answer:** the `CommandDispatchResult` (§4.2) as JSON, with `"status": "processed"` the first time. A repeated `x-command-id` is answered `200` with `"status": "duplicate"` and the stored result of the first run: the same `commandId` and `events` (§14.1, P5). A repeat is never an error answer.
 - `queue`: CF Queue consumer → event dispatch.
 - `scheduled`: Cron trigger → cron catch-up + saga timeout.
 
