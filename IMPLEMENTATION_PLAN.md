@@ -100,10 +100,10 @@ Files: README.md, CHANGELOG.md
 [x] Steps 7–9 of §13.3 become one step; complete and fail are part of that write
 Step S2.11 · P11, P12: the timeout claims the saga
 Files: README.md, CHANGELOG.md
-[ ] §19.1: when handling the SagaTimeout throws, the scheduler logs the error and leaves the saga as it is; step 3, "if the timeout handler throws, mark the saga FAILED", goes. A saga that ended or moved on after the query is no longer timed out, and one that still is is found by the next run (P11)
-[ ] §19.1: the no-handler path, sagaStore.fail, is a versioned write with the version the query read, so it can't fail a saga that completed after the query (P11)
-[ ] §19.1 and §13.3: compensateWhenSagaTimeout first saves the saga COMPENSATING, a versioned write that dispatches nothing, and only then pops the stack. A conflict there means the saga moved on, and the scheduler drops it (P12)
-[ ] §19.1: the lease saves work but doesn't make the saga correct; two runs overlapping after it expires are safe with the versioned save
+[x] §19.1: when handling the SagaTimeout throws, the scheduler logs the error and leaves the saga as it is; step 3, "if the timeout handler throws, mark the saga FAILED", goes. A saga that ended or moved on after the query is no longer timed out, and one that still is is found by the next run (P11)
+[x] §19.1: the no-handler path, sagaStore.fail, is a versioned write with the version the query read, so it can't fail a saga that completed after the query (P11)
+[x] §19.1 and §13.3: compensateWhenSagaTimeout first saves the saga COMPENSATING, a versioned write that dispatches nothing, and only then pops the stack. A conflict there means the saga moved on, and the scheduler drops it (P12)
+[x] §19.1: the lease saves work but doesn't make the saga correct; two runs overlapping after it expires are safe with the versioned save
 Step S2.12 · P13, P14: a late event after the timeout
 Files: README.md, CHANGELOG.md
 [ ] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen doesn't complete the saga. The step is compensated with the rest of the stack (P13)

@@ -597,7 +597,7 @@ interface SagaStoreAdapter:
   load(sagaType, sagaId) → SagaRecord | null
   loadByCorrelationId(sagaType, correlationId) → SagaRecord | null  // sagaId = correlationId
   complete(sagaType, sagaId) → void                // partial update, bumps version, idempotent
-  fail(sagaType, sagaId, reason) → void           // partial update, bumps version, idempotent
+  fail(sagaType, sagaId, reason, expectedVersion?) → void  // partial update, bumps version, idempotent; versioned when expectedVersion is given
   loadByStatus(status, options?) → SagaRecord[]   // ordered by updated_at ASC
   loadTimedOut(beforeTime, options?) → SagaRecord[]  // status IN (RUNNING, COMPENSATING)
   delete(sagaType, sagaId) → void
@@ -608,6 +608,7 @@ interface SagaStoreAdapter:
 
 - **At SQL level:** a new saga is `INSERT INTO sagas (..., version) VALUES (..., 1)`, and a primary-key violation is a conflict. An existing saga is `UPDATE sagas SET ..., version = version + 1 WHERE saga_type = ? AND saga_id = ? AND version = ?`, and 0 rows affected is a conflict.
 - **`complete` and `fail`** set the status (and `completedAt` or `failureReason`) and bump the version by 1, so a run that loaded the saga before them conflicts on its next save. On a saga that already has that status they change nothing.
+- **`fail` with `expectedVersion`** writes only if the stored version equals it, like `save`, and otherwise throws the same `OptimisticConcurrencyError`. The timeout scheduler uses it (§19.1, P11).
 
 ### 9.2 Saga Record
 
@@ -904,6 +905,8 @@ Wraps `ProcessManager` as `EventHandler`:
 - when another run has already marked the event, the mark's key rejects the write, nothing is saved, and the run acks the event as a repeat, without handling it again;
 - **at SQL level:** `UPDATE sagas ... WHERE ... AND version = ?` (or the `INSERT` of a new saga) and `INSERT INTO processed_events (handler_name, handler_instance, event_id) VALUES (?, ?, ?)` in one batch or transaction. 0 rows on the update is a conflict (§9.1); a key violation on the insert is a repeat.
 
+**A `SagaTimeout`** (§19.1, P12) is not stored and never redelivered, so it has no mark. Before step 6 the handler claims the saga: it saves it `COMPENSATING` with `expectedVersion = sagaVersion` and dispatches nothing. A conflict there is not retried: the saga moved on, and the error goes to the scheduler, which logs it. After the claim, compensation runs as below, from the claim's version.
+
 **Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Only the last save, which leaves the stack empty and the saga `FAILED`, finishes the event, so only it carries the mark; the saves before it are versioned saves alone. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
 
 **On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–7 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again.
@@ -1138,14 +1141,18 @@ Wraps `CronDispatcher` with:
 
 ### 19.1 SagaTimeoutScheduler
 
-Runs periodically (Cron Trigger / EventBridge):
+Runs periodically (Cron Trigger, or the `worker` role under the `saga-timeouts` lease, §24.4.2):
 
-1. `sagaStore.loadTimedOut(threshold, { maxCount })` — find sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`.
+1. `sagaStore.loadTimedOut(threshold, { maxCount })` — find sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`. Keep each record's `version`.
 2. For each timed-out saga:
    1. Check if saga has `compensateWhenSagaTimeout` handler (via routing table).
-   2. If yes → create `SagaTimeout` event → dispatch via `SagaEventHandler.handle()`.
-   3. If no → `sagaStore.fail(sagaType, sagaId, 'timeout')`.
-3. If timeout handler throws → mark saga as `FAILED`.
+   2. If yes → create `SagaTimeout` event, with `sagaVersion` = the version the query read → dispatch via `SagaEventHandler.handle()` (§13.3).
+   3. If no → `sagaStore.fail(sagaType, sagaId, 'timeout', version)`, a versioned write with the version the query read (§9.1). A conflict means the saga completed or moved on after the query, and the scheduler drops it (P11).
+3. If handling the `SagaTimeout` throws, the scheduler logs the error and leaves the saga as it is; it never marks the saga `FAILED` for it (P11). The query and the handling are not one write, so the saga may have ended or moved on in between: the handler then throws (`SagaAlreadyCompletedError` for an ended saga, or a conflict), and the saga is not timed out any more. A saga that still is timed out is found again by the next run.
+
+**The claim** (P12): `compensateWhenSagaTimeout` first saves the saga `COMPENSATING`, a versioned write with `expectedVersion = sagaVersion` that dispatches nothing, and only then pops the stack (§13.3). Dispatching the first compensation before that save would let a late event complete the saga in between, and the compensation would already be sent. After the claim, a late event conflicts with it, reloads, and finds the saga `COMPENSATING` (§13.2). A conflict on the claim itself means the saga moved on after the query: the scheduler drops it, without a retry.
+
+**The lease** saves work: one run at a time does the query. It doesn't make the saga correct. A run can stall past its lease, and the next run overlaps it; both may query, load and handle the same saga. That is safe: the claim and every save are versioned, so the run that writes second conflicts, and drops the saga or reloads it and finds it compensating or ended.
 
 ### 19.2 SagaTimeout Event
 
@@ -1156,6 +1163,7 @@ SagaTimeout: extends DomainEvent
   - sagaType: string
   - sagaId: string
   - lastStep: string | null
+  - sagaVersion: int   // the version the scheduler's query read; the claim's expectedVersion (§19.1)
   - correlationId = sagaId
   - tenantId = the saga's tenantId
 ```
