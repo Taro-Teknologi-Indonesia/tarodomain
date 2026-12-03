@@ -675,6 +675,11 @@ Separate worker that consumes from the queue:
 4. `message.ack()` — success.
 5. On failure: `message.retry({ delaySeconds })` if retryable, else dead-letter + `ack()`.
 
+**Early saga events** (P19) are retried here until the saga type's `earlyEventWindow` has passed since the event's `occurredAt`, then dead-lettered (§13.3). Two settings must agree with it:
+
+- the window must be longer than a crashed handling of the step before takes to be redelivered: the visibility timeout or retry delay, times the retries a transient failure may need, or the event is dead-lettered while the step it waits for is still on its way;
+- the queue's own retry limit and delay must last the window, or the platform drops the message first, unhandled and not dead-lettered by the framework. On Cloudflare Queues that is `max_retries` times `retry_delay` (and the `delaySeconds` the consumer passes); on SQS, the redrive policy's `maxReceiveCount` times the visibility timeout.
+
 ---
 
 ## 11. Command Pipeline
@@ -850,6 +855,7 @@ interface ProcessedEventStore:
 - `currentStep: string | null` — the last step whose outcome the saga saved: the name of a step in `steps`, or null before the first (P9).
 - `steps: string[]` — declared once per saga type: its forward steps, in order.
 - `stepOf: Map<eventName, stepName>` — declared once per saga type: for each event that reports a step's outcome (its success, handled by `continueWhen` or `completedWhen`, or its failure, handled by `compensateWhen`), the step it reports on. The starting event and `SagaTimeout` report on no step.
+- `earlyEventWindow: Duration` — declared once per saga type, beside `steps` and `stepOf`; default 15 minutes. How long an early event is retried before it is dead-lettered (§13.3, P19).
 - `failureReason: string | null` — set when `FAILED`.
 - `compensations: CompensationStack` — LIFO stack of step names, saved with the saga (§13.5, P7).
 
@@ -919,6 +925,8 @@ Wraps `ProcessManager` as `EventHandler`:
 - let `n` be the position of `stepOf(event)` in `steps`, and `c` the position of `currentStep` (−1 when it is null);
 - if `n > c + 1`, the event is **early**: the handler throws `SagaEventEarlyError` (code `SAGA_EVENT_EARLY`, category `concurrency`, retryable) with `sagaType`, `sagaId`, `eventStep` and `currentStep` in its context. It writes nothing and does not mark the event;
 - the queue consumer leaves the message unacked and retries it with a delay (§10.5), and catch-up stops at it and tries again next run (§18.3), by when step `i` is saved;
+- **but not forever** (P19): an early event is retried only while `now − event.occurredAt` is under the saga type's `earlyEventWindow`. After that the handler dead-letters it (§21.1) with code `SAGA_EVENT_EARLY`, writes nothing else, and returns, so the queue acks it and catch-up moves past it. The event stays unmarked, so a replay of the dead letter (§21.2) handles it once the step before it is saved. Without a window, an event whose step before it never gets saved, because that step's event was lost or dead-lettered itself, would be retried for good and, in catch-up, hold up its subscription;
+- **a saga left waiting** on a dead-lettered event is ended by its timeout (§19.1). A replay after that finds the saga `COMPENSATING` or `FAILED`, and the event is a late step (§13.2, P13, P14): held and compensated, or undone;
 - an event with no step, and one whose step is at or before `c + 1`, is handled as usual.
 
 Inside a unit of work an event is no longer early because of the nesting: the handler saves before it dispatches, and loads see the unit's own writes (P18). An event that is still early there fails the command: `withRetry` retries only `OptimisticConcurrencyError` (§11.5), so the outermost one does not retry it, and a rerun would nest the same way.
@@ -1148,7 +1156,7 @@ Pull-based catch-up:
 1. `listSubscriptions()` — get all subscription cursors.
 2. For each: `loadAll(lastSeen, batchSize)` or `loadStreamAfterEvent(streamId, lastSeen, batchSize)`.
 3. For each event: `handler.handle(event)` → `ackSubscription(name, event.id)`.
-4. Retryable errors → stop (retry on next run). Non-retryable → skip + advance cursor.
+4. Retryable errors → stop (retry on next run). Non-retryable → skip + advance cursor. An early saga event past its window is dead-lettered by the handler, which returns, so the cursor moves past it instead of stopping there: one saga can't hold up the subscription (§13.3, P19).
 5. `hasMore` flag for pagination.
 
 ### 18.4 BackpressureController
@@ -1271,6 +1279,8 @@ executeWithRetry(handlerName, event, operation) → T
 1. `retryPolicy.withRetry(operation)` — retry on retryable errors.
 2. If all retries exhausted → `deadLetterStore.write({ handlerName, eventId, ... })`.
 3. Re-throw (caller acks the message — it's in the DLQ).
+
+**Replay:** `replay(id)` loads the entry, loads its event from the event store by ID (`loadByIds`, §3.2), and hands it to the handler named in the entry, as the queue consumer would. On success the entry is deleted; on failure it stays, with the new error. A handler's idempotency applies as usual, so replaying an event the handler has since marked is a repeat (§14.2). An early saga event dead-lettered after its window (P19) is handled this way once the step before it is saved.
 
 ### 21.3 RetryPolicy
 

@@ -128,11 +128,11 @@ Files: README.md, CHANGELOG.md
 [x] §13.3 Early events: inside a unit of work an event is no longer early because of the nesting. One that still is fails the command, and the outermost withRetry doesn't retry it, since it retries only conflicts (§11.5)
 Step S2.15 · P19: an early event waits for a while, not forever
 Files: README.md, CHANGELOG.md
-[ ] §13.1: each saga type has earlyEventWindow, default 15 minutes, set beside steps and stepOf (P19)
-[ ] §13.3 Early events: an early event is retried only while now − event.occurredAt is under the window. After that the handler dead-letters it (§21.1) with code SAGA_EVENT_EARLY and acks it, unmarked, so a replay of the dead letter handles it once the step before it is saved (P19)
-[ ] §18.3: catch-up moves its cursor past a dead-lettered early event instead of stopping at it, so one saga can't hold up the subscription (P19)
-[ ] §10.5: the window must be longer than a crashed handling of the step before takes to be redelivered, and the queue's own retry limit and delay must last it, or the platform drops the message first (on Cloudflare Queues, max_retries and retry_delay)
-[ ] §13.3: a saga left waiting on a dead-lettered event is ended by its timeout (§19.1). A replay after that finds it compensating or failed and handles the event as a late step (P13, P14)
+[x] §13.1: each saga type has earlyEventWindow, default 15 minutes, set beside steps and stepOf (P19)
+[x] §13.3 Early events: an early event is retried only while now − event.occurredAt is under the window. After that the handler dead-letters it (§21.1) with code SAGA_EVENT_EARLY and acks it, unmarked, so a replay of the dead letter handles it once the step before it is saved (P19)
+[x] §18.3: catch-up moves its cursor past a dead-lettered early event instead of stopping at it, so one saga can't hold up the subscription (P19)
+[x] §10.5: the window must be longer than a crashed handling of the step before takes to be redelivered, and the queue's own retry limit and delay must last it, or the platform drops the message first (on Cloudflare Queues, max_retries and retry_delay)
+[x] §13.3: a saga left waiting on a dead-lettered event is ended by its timeout (§19.1). A replay after that finds it compensating or failed and handles the event as a late step (P13, P14)
 Step S2.16 · P14: a late step's commands get IDs of their own
 Files: README.md, CHANGELOG.md
 [ ] §2.2: a third derivation, for the commands that undo a late step on a FAILED saga: name = "<sagaType>/<sagaId>/late/<stepName>/<index>", and bytes 0–5 the saga's startedAt. It names no stack position, so no port has to count positions from 1 to stay clear of a real entry (P14)
