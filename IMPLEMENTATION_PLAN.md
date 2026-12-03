@@ -92,8 +92,8 @@ Files: README.md, CHANGELOG.md
 [x] §2.2 and §13.1: a compensating command's ID is derived from the saga type, the saga ID, the entry's position in the stack, its step name and the command's index, not from the event being handled (P8)
 Step S2.9 · P9: an early event is retried
 Files: README.md, CHANGELOG.md
-[ ] §13.3: the handler checks that an event follows the step the saga last saved. An event whose step comes after the next one, or a failure before the saga has saved the step before it, is early: a retryable error, left unacked, so the queue delivers it again (P9)
-[ ] §9.2 and §13.1: currentStep identifies the step the saga last saved, so the handler can make that check (P9)
+[x] §13.3: the handler checks that an event follows the step the saga last saved. An event whose step comes after the next one, or a failure before the saga has saved the step before it, is early: a retryable error, left unacked, so the queue delivers it again (P9)
+[x] §9.2 and §13.1: currentStep identifies the step the saga last saved, so the handler can make that check (P9)
 Step S2.10 · P10: saga save and mark in one write
 Files: README.md, CHANGELOG.md
 [ ] §13.3 and §14.2: the save that finishes an event and its processed_events mark are one write (a transaction, or one D1 batch), using the unit of work of Step S2.3. The mark's key rejects the write when another run has already marked the event, and the run acks it as a repeat (P10)

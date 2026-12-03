@@ -616,6 +616,8 @@ SagaSaveInput: { sagaId, sagaType, correlationId, tenantId?, state, status, curr
 SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }
 ```
 
+`currentStep` is the last step whose outcome the saga saved (§13.1), so a handler loading the saga can tell an early event from one it can handle (§13.3, P9).
+
 `compensations` is the compensation stack (§13.5, P7): a JSON array of step names, oldest first, in its own column, `sagas.compensations`, not inside `state`. The framework owns it and user state never holds it. An empty stack is `[]`.
 
 `version` is the saga row's version: 1 after the first save, and 1 higher after every `save`, `complete` and `fail`. A caller passes the `version` it loaded as `expectedVersion` to its next `save` (§9.1).
@@ -829,7 +831,9 @@ interface ProcessedEventStore:
 - `sagaId: string` — = `correlationId` from starting event.
 - `state: TState` — user-defined state (persists between events).
 - `status: SagaStatus` — `RUNNING` | `COMPENSATING` | `COMPLETED` | `FAILED`.
-- `currentStep: string | null` — last-executed handler name.
+- `currentStep: string | null` — the last step whose outcome the saga saved: the name of a step in `steps`, or null before the first (P9).
+- `steps: string[]` — declared once per saga type: its forward steps, in order.
+- `stepOf: Map<eventName, stepName>` — declared once per saga type: for each event that reports a step's outcome (its success, handled by `continueWhen` or `completedWhen`, or its failure, handled by `compensateWhen`), the step it reports on. The starting event and `SagaTimeout` report on no step.
 - `failureReason: string | null` — set when `FAILED`.
 - `compensations: CompensationStack` — LIFO stack of step names, saved with the saga (§13.5, P7).
 
@@ -888,6 +892,13 @@ Wraps `ProcessManager` as `EventHandler`:
 7. Save saga state: `sagaStore.save(input, expectedVersion)`, with the version kept in step 2 (§9.1).
 8. Terminal: `sagaStore.complete()` or `sagaStore.fail()`.
 9. Mark as processed.
+
+**Early events** (P9): step 6 dispatches step `i + 1`'s commands before step 7 saves step `i`, so the event that reports on step `i + 1`, its success or its failure, can arrive before the saga has saved step `i`. Handled on the saga as loaded, it would miss step `i`: a failure would compensate without step `i`'s entry on the stack. So, after step 2 loads the saga, the handler checks the event against `currentStep`:
+
+- let `n` be the position of `stepOf(event)` in `steps`, and `c` the position of `currentStep` (−1 when it is null);
+- if `n > c + 1`, the event is **early**: the handler throws `SagaEventEarlyError` (code `SAGA_EVENT_EARLY`, category `concurrency`, retryable) with `sagaType`, `sagaId`, `eventStep` and `currentStep` in its context. It writes nothing and does not mark the event;
+- the queue consumer leaves the message unacked and retries it with a delay (§10.5), and catch-up stops at it and tries again next run (§18.3), by when step `i` is saved;
+- an event with no step, and one whose step is at or before `c + 1`, is handled as usual.
 
 **Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Once the stack is empty, the saga is `FAILED` in the same versioned save that removes the last entry. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
 
@@ -1254,8 +1265,8 @@ Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter.
 **Domain (20 codes):**
 `COMMAND_ALREADY_PROCESSED`, `INVALID_EVENT_ID`, `INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`, `AGGREGATE_ALREADY_EXISTS`, `AGGREGATE_NOT_FOUND`, `INVALID_AGGREGATE_STATE`, `COMMAND_VALIDATION`, `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID`, `INVALID_COMMAND_CAUSATION_ID`, `SAGA_ALREADY_COMPLETED`, `SAGA_ALREADY_STARTED`, `SAGA_NOT_STARTED`, `COMPENSATION_FAILED`, `SAGA_TIMEOUT`, `INVALID_SAGA_TRANSITION`, `VALUE_OBJECT_INVALID`, `INCOMPARABLE_VALUE`, `VALUE_OBJECT_CONSTRUCTION_FAILED`.
 
-**Concurrency (2 codes):**
-`OPTIMISTIC_CONCURRENCY`, `CONCURRENT_MODIFICATION`.
+**Concurrency (3 codes):**
+`OPTIMISTIC_CONCURRENCY`, `CONCURRENT_MODIFICATION`, `SAGA_EVENT_EARLY`.
 
 `COMMAND_ALREADY_PROCESSED` is a domain code, so it is not retryable. It is never an HTTP answer: the pipeline turns it into a `duplicate` result (§14.1, P5).
 
