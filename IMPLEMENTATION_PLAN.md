@@ -189,6 +189,6 @@ Files: conformance/package.json, conformance/cucumber.mjs, conformance/steps/htt
 [x] README: what every port's bank example serves: POST /commands/{name}, GET /balances/{accountId}, GET /trace/{correlationId}, GET /health
 Step S4.5 · Release v2.0.0
 Files: README.md, CHANGELOG.md
-[ ] Version line to v2.0.0, and the changelog dated
-[ ] make cek, the schema check and the case list are green in CI
-[ ] Tag v2.0.0
+[x] Version line to v2.0.0, and the changelog dated
+[x] make cek, the schema check and the case list are green in CI
+[x] Tag v2.0.0
