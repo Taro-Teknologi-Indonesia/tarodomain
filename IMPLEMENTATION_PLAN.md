@@ -75,10 +75,10 @@ Files: README.md, CHANGELOG.md
 [x] §22.2: COMMAND_ALREADY_PROCESSED is never an HTTP answer and is not retryable
 Step S2.6 · P6: tenant ID
 Files: README.md, CHANGELOG.md
-[ ] §2.1, §2.2 and §28.1: an optional tenantId on events and commands, beside correlationId (P6)
-[ ] §5.5 and §28.2: the ExecutionContext carries it, and every message created inside inherits it (P6)
-[ ] §26.1: the x-tenant-id header sets it; no header, no tenant (P6)
-[ ] Say what the framework doesn't do: it records and passes the tenant, and the application enforces access
+[x] §2.1, §2.2 and §28.1: an optional tenantId on events and commands, beside correlationId (P6)
+[x] §5.5 and §28.2: the ExecutionContext carries it, and every message created inside inherits it (P6)
+[x] §26.1: the x-tenant-id header sets it; no header, no tenant (P6)
+[x] Say what the framework doesn't do: it records and passes the tenant, and the application enforces access
 Step S2.7 · Providers and entry points for v1.1
 Files: README.md, CHANGELOG.md
 [ ] §24.2: the PostgreSQL provider (Sequencer, leases in tarodomain_locks, a wake-up bus) beside D1 and local
