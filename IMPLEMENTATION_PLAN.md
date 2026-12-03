@@ -210,3 +210,8 @@ Files: cases/cases.json, conformance/features/tenant.feature (deleted), conforma
 [x] cases.json: the five tenant cases go, and four others lose tenantId from their summary and P6 from their problems
 [x] tenant.feature goes, with its steps and the x-tenant-id header in the runner; the trace endpoint's events and sagas carry no tenantId
 [x] python3 cases/check.py and the runner's npm run check pass
+Step S4.7 · Take back v2.0.x and release v2.0.0 again
+Files: none (tags)
+[x] Delete tags v2.0.0 (927fd37) and v2.0.1 (8efa2e4); nothing had pinned them
+[x] Tag v2.0.0 again, without the tenant
+[ ] Every port pins spec/ to the new v2.0.0; a clone that fetched the old tags needs git fetch --tags --force
