@@ -1,0 +1,1446 @@
+{
+  "about": "Every contract case and replay case a TaroDomain port tests. See cases/README.md.",
+  "version": "2.0.0",
+  "only": {
+    "sequencer": "The port has a store that gives positions with a Sequencer (PostgreSQL, SQLite; §24.4.1).",
+    "wake-up-bus": "The port has the SQS wake-up bus (§24.4.3)."
+  },
+  "cases": [
+    {
+      "id": "ids.saga-command-vector",
+      "kind": "contract",
+      "sections": [
+        "§2.2"
+      ],
+      "problems": [
+        "P2"
+      ],
+      "summary": "The derived ID of a command a saga creates matches §2.2's test vector: TransferSaga, event 0190a5b2-7c3e-7000-8000-000000000001, index 0, 2026-01-01T00:00:00.000Z gives 019b76da-a800-7c31-920e-4dc7d8a061fd."
+    },
+    {
+      "id": "ids.compensation-command-vector",
+      "kind": "contract",
+      "sections": [
+        "§2.2"
+      ],
+      "problems": [
+        "P8"
+      ],
+      "summary": "The derived ID of a compensating command matches §2.2's test vector: position 1, step refundWithdrawal, index 0 gives 019b76da-a800-72c5-bb95-a1ce0e8fb2dc."
+    },
+    {
+      "id": "ids.late-step-command-vector",
+      "kind": "contract",
+      "sections": [
+        "§2.2"
+      ],
+      "problems": [
+        "P14"
+      ],
+      "summary": "The derived ID of a command that undoes a late step matches §2.2's test vector: 019b76da-a800-76ae-bbae-7d0b71e24743."
+    },
+    {
+      "id": "ids.saga-command-id-replaced",
+      "kind": "contract",
+      "sections": [
+        "§13.1"
+      ],
+      "problems": [
+        "P2"
+      ],
+      "summary": "An id the saga handler gave a command is replaced by the derived one, and handling the same event twice gives the same IDs."
+    },
+    {
+      "id": "envelope.invalid-ids-rejected",
+      "kind": "contract",
+      "sections": [
+        "§2.1",
+        "§2.2"
+      ],
+      "problems": [],
+      "summary": "A provided id, correlationId or non-null causationId that isn't a UUID is rejected with INVALID_EVENT_ID, INVALID_CORRELATION_ID, INVALID_CAUSATION_ID (events) or the INVALID_COMMAND_* codes (commands)."
+    },
+    {
+      "id": "envelope.context-enriches-events",
+      "kind": "contract",
+      "sections": [
+        "§5.2",
+        "§5.5"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "Events raised while the ExecutionContext is set carry its correlationId, causationId (the command's id) and tenantId."
+    },
+    {
+      "id": "envelope.tenant-mismatch-rejected",
+      "kind": "contract",
+      "sections": [
+        "§5.5"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "Creating a message with a tenantId other than a non-null context tenant is INVALID_CONFIGURATION."
+    },
+    {
+      "id": "envelope.nested-scope-restores-context",
+      "kind": "contract",
+      "sections": [
+        "§5.5"
+      ],
+      "problems": [
+        "P15"
+      ],
+      "summary": "A nested ExecutionContext.run scope sees the enclosing values and the active unit of work, and the enclosing context is back when it ends."
+    },
+    {
+      "id": "envelope.saga-command-envelope",
+      "kind": "contract",
+      "sections": [
+        "§13.1",
+        "§13.4",
+        "§28.2"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "A command a saga dispatches has correlationId = sagaId, causationId = the handled event's id and tenantId = the event's tenantId."
+    },
+    {
+      "id": "event-store.append-and-load-stream",
+      "kind": "contract",
+      "sections": [
+        "§3.2",
+        "§7.1"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "Events appended to a stream load back in version order, from a given version, with every envelope field including tenantId."
+    },
+    {
+      "id": "event-store.stale-append-conflicts",
+      "kind": "contract",
+      "sections": [
+        "§7.3",
+        "§16.1"
+      ],
+      "problems": [],
+      "summary": "An append whose expectedVersion isn't the stream's version throws OPTIMISTIC_CONCURRENCY (concurrency, retryable) and appends nothing."
+    },
+    {
+      "id": "event-store.new-stream-race-conflicts",
+      "kind": "contract",
+      "sections": [
+        "§7.3"
+      ],
+      "problems": [],
+      "summary": "Two appends to a new stream, both with expectedVersion 0: one commits, the other conflicts."
+    },
+    {
+      "id": "event-store.positions-follow-versions",
+      "kind": "contract",
+      "sections": [
+        "§3.1"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "Within a stream, version n + 1 has a higher position than version n."
+    },
+    {
+      "id": "event-store.load-all-by-position",
+      "kind": "contract",
+      "sections": [
+        "§3.1",
+        "§3.2",
+        "§18.1"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "loadAll(fromEventId) returns the events whose position is after that event's, in position order, not the events whose ID sorts after it."
+    },
+    {
+      "id": "event-store.unpositioned-not-read",
+      "kind": "contract",
+      "sections": [
+        "§3.1",
+        "§24.4.1"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "An event committed but not yet given a position is not returned by loadAll or loadStreamAfterEvent.",
+      "only": [
+        "sequencer"
+      ]
+    },
+    {
+      "id": "event-store.load-stream-after-event",
+      "kind": "contract",
+      "sections": [
+        "§3.2",
+        "§18.1"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "loadStreamAfterEvent(streamId, afterEventId) returns that stream's or category's events after the given event's position, in position order."
+    },
+    {
+      "id": "event-store.load-by-correlation-id",
+      "kind": "contract",
+      "sections": [
+        "§3.2",
+        "§28.3"
+      ],
+      "problems": [],
+      "summary": "loadByCorrelationId returns every event of one correlation ID."
+    },
+    {
+      "id": "event-store.load-by-ids",
+      "kind": "contract",
+      "sections": [
+        "§3.2"
+      ],
+      "problems": [],
+      "summary": "loadByIds returns the events in the order the IDs were given."
+    },
+    {
+      "id": "event-store.stream-tenant",
+      "kind": "contract",
+      "sections": [
+        "§28.1",
+        "§28.2"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "A stream keeps the tenantId of its first event."
+    },
+    {
+      "id": "event-store.subscriptions",
+      "kind": "contract",
+      "sections": [
+        "§3.2",
+        "§18.1"
+      ],
+      "problems": [],
+      "summary": "subscribe, getSubscription, ackSubscription, listSubscriptions and deleteSubscription keep a cursor whose lastSeen is an event ID."
+    },
+    {
+      "id": "sequencer.positions-in-commit-order",
+      "kind": "contract",
+      "sections": [
+        "§24.4.1"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "Two appends that take their seq in one order and commit in the other get positions in commit order, and no reader sees position p + 1 before p.",
+      "only": [
+        "sequencer"
+      ]
+    },
+    {
+      "id": "sequencer.overlapping-runs",
+      "kind": "contract",
+      "sections": [
+        "§24.4.1",
+        "§24.4.2"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "Two Sequencer runs that overlap (a lease expired) still give each event one position, in commit order, through the counter row's lock.",
+      "only": [
+        "sequencer"
+      ]
+    },
+    {
+      "id": "snapshot-store.save-upserts",
+      "kind": "contract",
+      "sections": [
+        "§8.1"
+      ],
+      "problems": [],
+      "summary": "Saving a snapshot for the same (sourceUuid, sourceVersion) twice keeps one row."
+    },
+    {
+      "id": "snapshot-store.load-latest-and-at-version",
+      "kind": "contract",
+      "sections": [
+        "§8.1"
+      ],
+      "problems": [],
+      "summary": "loadLatest returns the highest version; loadAtVersion returns that version or null."
+    },
+    {
+      "id": "snapshot-store.delete-before",
+      "kind": "contract",
+      "sections": [
+        "§8.1"
+      ],
+      "problems": [],
+      "summary": "deleteBefore removes the versions below the given one and returns how many it removed."
+    },
+    {
+      "id": "repository.snapshot-failure-falls-back",
+      "kind": "contract",
+      "sections": [
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "A failing snapshot load falls back to a full replay, and a failing snapshot save doesn't fail the command."
+    },
+    {
+      "id": "saga-store.new-saga-version-1",
+      "kind": "contract",
+      "sections": [
+        "§9.1",
+        "§9.2"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "summary": "save with expectedVersion 0 creates the saga with version 1."
+    },
+    {
+      "id": "saga-store.new-saga-exists-conflicts",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "summary": "save with expectedVersion 0 for a saga that already has a row is OPTIMISTIC_CONCURRENCY, and the row is unchanged."
+    },
+    {
+      "id": "saga-store.stale-save-conflicts",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "summary": "save with an expectedVersion other than the stored one writes nothing and throws OPTIMISTIC_CONCURRENCY, retryable, with sagaType, sagaId, expectedVersion and actualVersion in its context."
+    },
+    {
+      "id": "saga-store.save-bumps-version",
+      "kind": "contract",
+      "sections": [
+        "§9.1",
+        "§9.2"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "summary": "Each successful save stores expectedVersion + 1."
+    },
+    {
+      "id": "saga-store.complete-and-fail-bump-version",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "summary": "complete and fail set the status and bump the version, so a run that loaded before them conflicts on its next save; on a saga already in that status they change nothing."
+    },
+    {
+      "id": "saga-store.versioned-fail-conflicts",
+      "kind": "contract",
+      "sections": [
+        "§9.1",
+        "§19.1"
+      ],
+      "problems": [
+        "P11"
+      ],
+      "summary": "fail with an expectedVersion other than the stored one throws OPTIMISTIC_CONCURRENCY and leaves the saga as it is."
+    },
+    {
+      "id": "saga-store.compensations-round-trip",
+      "kind": "contract",
+      "sections": [
+        "§9.2",
+        "§13.5"
+      ],
+      "problems": [
+        "P7"
+      ],
+      "summary": "The compensation stack saves and loads as step names, oldest first; a saga saved without entries loads with []."
+    },
+    {
+      "id": "saga-store.tenant-round-trip",
+      "kind": "contract",
+      "sections": [
+        "§9.2",
+        "§28.2"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "A saga saves and loads its tenantId, null for none."
+    },
+    {
+      "id": "saga-store.load-timed-out",
+      "kind": "contract",
+      "sections": [
+        "§9.1",
+        "§19.1"
+      ],
+      "problems": [],
+      "summary": "loadTimedOut(before) returns RUNNING and COMPENSATING sagas updated before the threshold, with their versions, and never COMPLETED or FAILED ones."
+    },
+    {
+      "id": "saga-store.load-by-status-ordered",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [],
+      "summary": "loadByStatus returns the sagas of one status ordered by updated_at ascending."
+    },
+    {
+      "id": "processed-events.mark-idempotent",
+      "kind": "contract",
+      "sections": [
+        "§12.3"
+      ],
+      "problems": [],
+      "summary": "markProcessed twice for the same (handler, instance, event) keeps one mark, and exists sees it."
+    },
+    {
+      "id": "processed-events.delete-by-handler",
+      "kind": "contract",
+      "sections": [
+        "§12.3",
+        "§20.1"
+      ],
+      "problems": [],
+      "summary": "deleteByHandler removes one handler's marks (and one instance's when given) and returns the count."
+    },
+    {
+      "id": "command-idempotency.result-stored",
+      "kind": "contract",
+      "sections": [
+        "§14.1"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "summary": "markProcessed stores the result: the command ID and each event's ID, type, stream ID and version, in append order; getResult returns it."
+    },
+    {
+      "id": "command-idempotency.first-result-kept",
+      "kind": "contract",
+      "sections": [
+        "§14.1"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "summary": "A second markProcessed for the same command ID changes nothing: getResult still returns the first result."
+    },
+    {
+      "id": "command-idempotency.delete-old",
+      "kind": "contract",
+      "sections": [
+        "§14.1"
+      ],
+      "problems": [],
+      "summary": "deleteOld removes marks older than the given time and returns the count."
+    },
+    {
+      "id": "dead-letters.write-and-read",
+      "kind": "contract",
+      "sections": [
+        "§21.1"
+      ],
+      "problems": [],
+      "summary": "A written entry is found by get(eventId, handlerName), getById and list, and delete removes it."
+    },
+    {
+      "id": "dead-letters.ids-never-reused",
+      "kind": "contract",
+      "sections": [
+        "§21.1",
+        "§27.1"
+      ],
+      "problems": [],
+      "summary": "An entry written after another is deleted never gets the deleted entry's id."
+    },
+    {
+      "id": "dead-letters.replay",
+      "kind": "contract",
+      "sections": [
+        "§21.2"
+      ],
+      "problems": [
+        "P19"
+      ],
+      "summary": "replay(id) loads the event by ID and hands it to the named handler: on success the entry is deleted, on failure it stays with the new error."
+    },
+    {
+      "id": "leases.acquire-free",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "acquire on a lease nobody holds succeeds."
+    },
+    {
+      "id": "leases.acquire-held-refused",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "acquire by another holder before expires_at fails; by the same holder it succeeds and extends the lease."
+    },
+    {
+      "id": "leases.acquire-expired",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "acquire after expires_at succeeds for a new holder."
+    },
+    {
+      "id": "leases.renew-lost",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "renew by a holder whose lease another holder has taken returns false."
+    },
+    {
+      "id": "leases.release",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "release by the holder frees the lease; release by anyone else changes nothing."
+    },
+    {
+      "id": "unit-of-work.commit-atomic",
+      "kind": "contract",
+      "sections": [
+        "§11.4"
+      ],
+      "problems": [],
+      "summary": "Writes collected in a unit of work all commit, or with a failing write, none do."
+    },
+    {
+      "id": "unit-of-work.rollback-discards",
+      "kind": "contract",
+      "sections": [
+        "§11.4"
+      ],
+      "problems": [],
+      "summary": "rollback discards every collected write."
+    },
+    {
+      "id": "unit-of-work.nested-begin-joins",
+      "kind": "contract",
+      "sections": [
+        "§11.4"
+      ],
+      "problems": [
+        "P15"
+      ],
+      "summary": "begin() while a unit of work is active joins it: only the outermost begin commits or rolls back."
+    },
+    {
+      "id": "unit-of-work.reads-own-writes",
+      "kind": "contract",
+      "sections": [
+        "§11.4"
+      ],
+      "problems": [
+        "P18"
+      ],
+      "summary": "Inside a unit of work, sagaStore.load returns the saga as the unit last saved it, and the next save expects that version."
+    },
+    {
+      "id": "pipeline.strong-all-or-nothing",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§15.1"
+      ],
+      "problems": [],
+      "summary": "In strong mode, a projection or saga that throws rolls back the command's events and every other write of the attempt."
+    },
+    {
+      "id": "pipeline.eventual-one-write",
+      "kind": "contract",
+      "sections": [
+        "§11.2",
+        "§14.1"
+      ],
+      "problems": [
+        "P3"
+      ],
+      "summary": "In eventual mode the events and the processed_commands mark commit in one write: a failure in either leaves neither."
+    },
+    {
+      "id": "pipeline.eventual-publish-after-commit",
+      "kind": "contract",
+      "sections": [
+        "§11.2"
+      ],
+      "problems": [
+        "P3"
+      ],
+      "summary": "The eventual bus sends nothing before the commit, and nothing for an attempt that rolled back or lost the mark's race."
+    },
+    {
+      "id": "pipeline.mark-race-is-duplicate",
+      "kind": "contract",
+      "sections": [
+        "§11.2",
+        "§14.1"
+      ],
+      "problems": [
+        "P3",
+        "P5"
+      ],
+      "summary": "Two runs of one command that both pass the check: one commits; the other's mark hits the key, it appends nothing, and it answers duplicate with the first run's result."
+    },
+    {
+      "id": "pipeline.repeat-answers-duplicate",
+      "kind": "contract",
+      "sections": [
+        "§4.2",
+        "§14.1"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "summary": "Dispatching a processed command ID again returns status duplicate with the first run's commandId and events; the handler does not run."
+    },
+    {
+      "id": "pipeline.retry-on-conflict",
+      "kind": "contract",
+      "sections": [
+        "§11.5",
+        "§16.2"
+      ],
+      "problems": [],
+      "summary": "A conflict reruns the command, reloading the aggregate, up to 3 retries."
+    },
+    {
+      "id": "pipeline.no-retry-on-domain-error",
+      "kind": "contract",
+      "sections": [
+        "§16.2",
+        "§22.1"
+      ],
+      "problems": [],
+      "summary": "A domain or configuration error is not retried."
+    },
+    {
+      "id": "pipeline.nested-joins-unit-of-work",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§11.4"
+      ],
+      "problems": [
+        "P15"
+      ],
+      "summary": "A command dispatched inside an active unit of work commits with the outer command, and an outer rollback leaves none of its events."
+    },
+    {
+      "id": "pipeline.nested-conflict-reruns-outer",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§11.5"
+      ],
+      "problems": [
+        "P16"
+      ],
+      "summary": "A conflict in a nested command goes up to the outermost withRetry, which reruns the whole attempt; the outer command's events are never dropped."
+    },
+    {
+      "id": "pipeline.nested-mark-in-unit",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§14.1"
+      ],
+      "problems": [
+        "P17"
+      ],
+      "summary": "A nested command's mark rolls back with its unit of work, so the rerun attempt runs the command again rather than skipping it."
+    },
+    {
+      "id": "saga.steps-undeclared-fails-build",
+      "kind": "contract",
+      "sections": [
+        "§13.1",
+        "§29.1"
+      ],
+      "problems": [
+        "P9"
+      ],
+      "summary": "build() fails with SAGA_STEPS_UNDECLARED, naming the saga type and events, when a saga type has no steps, an event of a continueWhen, compensateWhen or completedWhen handler has no step in stepOf, or stepOf names a step not in steps. The starting event and SagaTimeout need none."
+    },
+    {
+      "id": "saga.starts-with-version-1",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [],
+      "summary": "A starting event with no saga stored creates it, saved with expectedVersion 0, and its mark, in one write."
+    },
+    {
+      "id": "saga.no-start-skips",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [],
+      "summary": "An event for a saga that doesn't exist and doesn't start one is skipped."
+    },
+    {
+      "id": "saga.state-machine",
+      "kind": "contract",
+      "sections": [
+        "§13.2"
+      ],
+      "problems": [],
+      "summary": "Every transition of §13.2's table, including SagaNotStartedError, SagaAlreadyStartedError and SagaAlreadyCompletedError."
+    },
+    {
+      "id": "saga.early-event-retryable",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§22.2"
+      ],
+      "problems": [
+        "P9"
+      ],
+      "summary": "An event whose step is after currentStep + 1 throws SAGA_EVENT_EARLY (retryable, with sagaType, sagaId, eventStep, currentStep), writes nothing and leaves no mark."
+    },
+    {
+      "id": "saga.early-event-window",
+      "kind": "contract",
+      "sections": [
+        "§13.1",
+        "§13.3"
+      ],
+      "problems": [
+        "P19"
+      ],
+      "summary": "Once now - occurredAt passes earlyEventWindow (default 15 minutes), an early event is dead-lettered with SAGA_EVENT_EARLY, left unmarked, and the handler returns."
+    },
+    {
+      "id": "saga.save-and-mark-one-write",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§14.2"
+      ],
+      "problems": [
+        "P10"
+      ],
+      "summary": "The save that finishes an event and its processed_events mark commit together or not at all."
+    },
+    {
+      "id": "saga.mark-rejected-is-repeat",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§14.2"
+      ],
+      "problems": [
+        "P10"
+      ],
+      "summary": "When another run marked the event first, the mark's key rejects the write, nothing is saved, and the event is acked as a repeat."
+    },
+    {
+      "id": "saga.conflict-reloads",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [
+        "P1",
+        "P2"
+      ],
+      "summary": "A save conflict outside a unit of work reloads the saga and handles the event again; the resent commands are duplicates."
+    },
+    {
+      "id": "saga.ends-in-the-save",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [
+        "P10"
+      ],
+      "summary": "Completing or failing a saga is written by the versioned save itself, with completedAt or failureReason; no separate complete or fail call."
+    },
+    {
+      "id": "saga.compensation-one-entry-per-save",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§13.5"
+      ],
+      "problems": [
+        "P7"
+      ],
+      "summary": "compensateWhen pops one entry, dispatches its factory's commands and saves, then the next; the last save leaves [] and FAILED and carries the mark."
+    },
+    {
+      "id": "saga.compensation-resumes",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§13.5"
+      ],
+      "problems": [
+        "P7",
+        "P8"
+      ],
+      "summary": "After a crash between an entry's dispatch and its save, the redelivered event pops the same entry and resends commands with the same IDs."
+    },
+    {
+      "id": "saga.empty-stack-fails",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [
+        "P7"
+      ],
+      "summary": "A saga with an empty stack when compensation starts goes straight to FAILED."
+    },
+    {
+      "id": "saga.unknown-compensation-invalid",
+      "kind": "contract",
+      "sections": [
+        "§13.5"
+      ],
+      "problems": [
+        "P7"
+      ],
+      "summary": "registerCompensation with a step name that has no factory is INVALID_CONFIGURATION."
+    },
+    {
+      "id": "saga.factory-gets-state-at-pop",
+      "kind": "contract",
+      "sections": [
+        "§13.5"
+      ],
+      "problems": [
+        "P7"
+      ],
+      "summary": "A compensation factory is called with the saga's state when its entry is popped, not when it was registered."
+    },
+    {
+      "id": "saga.late-step-held",
+      "kind": "contract",
+      "sections": [
+        "§13.2",
+        "§13.3"
+      ],
+      "problems": [
+        "P13"
+      ],
+      "summary": "COMPENSATING + continueWhen or completedWhen registers the step's compensation, dispatches none of the handler's commands, doesn't complete the saga, and compensates the step first."
+    },
+    {
+      "id": "saga.late-step-undone",
+      "kind": "contract",
+      "sections": [
+        "§13.2",
+        "§2.2"
+      ],
+      "problems": [
+        "P14"
+      ],
+      "summary": "FAILED + continueWhen or completedWhen dispatches the step's compensation under late-step IDs and nothing else; the saga stays FAILED and the event is marked and acked."
+    },
+    {
+      "id": "saga.strong-saves-before-dispatch",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [
+        "P18"
+      ],
+      "summary": "Inside a unit of work the handler saves and marks before it dispatches, and compensation saves each pop before its entry's dispatch."
+    },
+    {
+      "id": "saga.strong-early-fails-command",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§11.5"
+      ],
+      "problems": [
+        "P18"
+      ],
+      "summary": "An event still early inside a unit of work fails the command, and the outermost withRetry doesn't retry it."
+    },
+    {
+      "id": "saga.tenant-from-start",
+      "kind": "contract",
+      "sections": [
+        "§28.2"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "A saga keeps the tenantId of the event that started it."
+    },
+    {
+      "id": "saga.rebuild-dispatches-nothing",
+      "kind": "contract",
+      "sections": [
+        "§20.2"
+      ],
+      "problems": [],
+      "summary": "SagaRebuilder rebuilds a saga from its correlation's events without dispatching commands."
+    },
+    {
+      "id": "timeout.claims-first",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§13.3"
+      ],
+      "problems": [
+        "P12"
+      ],
+      "summary": "compensateWhenSagaTimeout first saves the saga COMPENSATING with expectedVersion = sagaVersion, dispatching nothing, then pops the stack."
+    },
+    {
+      "id": "timeout.claim-conflict-dropped",
+      "kind": "contract",
+      "sections": [
+        "§19.1"
+      ],
+      "problems": [
+        "P12"
+      ],
+      "summary": "A conflict on the claim is not retried: the scheduler logs it and drops the saga."
+    },
+    {
+      "id": "timeout.throw-leaves-saga",
+      "kind": "contract",
+      "sections": [
+        "§19.1"
+      ],
+      "problems": [
+        "P11"
+      ],
+      "summary": "When handling the SagaTimeout throws, the scheduler logs it and leaves the saga as it is; it never marks it FAILED for that."
+    },
+    {
+      "id": "timeout.no-handler-versioned-fail",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§9.1"
+      ],
+      "problems": [
+        "P11"
+      ],
+      "summary": "With no compensateWhenSagaTimeout, the scheduler calls fail with the version its query read; a saga that moved on is left as it is."
+    },
+    {
+      "id": "timeout.event-fields",
+      "kind": "contract",
+      "sections": [
+        "§19.2"
+      ],
+      "problems": [
+        "P6",
+        "P12"
+      ],
+      "summary": "A SagaTimeout carries sagaType, sagaId, lastStep, sagaVersion, correlationId = sagaId and the saga's tenantId, and is never stored."
+    },
+    {
+      "id": "catch-up.reads-by-position",
+      "kind": "contract",
+      "sections": [
+        "§18.1",
+        "§18.3"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "Catch-up resolves lastSeen to its position and handles the events after it in position order; lastSeen = null starts at the first position."
+    },
+    {
+      "id": "catch-up.advance-forward-only",
+      "kind": "contract",
+      "sections": [
+        "§18.2"
+      ],
+      "problems": [],
+      "summary": "advance never moves a cursor back by position."
+    },
+    {
+      "id": "catch-up.retryable-stops",
+      "kind": "contract",
+      "sections": [
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "A retryable error stops that subscription's pass at the event, for the next run."
+    },
+    {
+      "id": "catch-up.non-retryable-skips",
+      "kind": "contract",
+      "sections": [
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "A non-retryable error skips the event and advances the cursor."
+    },
+    {
+      "id": "catch-up.moves-past-dead-lettered-early",
+      "kind": "contract",
+      "sections": [
+        "§18.3",
+        "§13.3"
+      ],
+      "problems": [
+        "P19"
+      ],
+      "summary": "An early saga event past its window is dead-lettered and the cursor moves past it."
+    },
+    {
+      "id": "queue-consumer.retry-or-dead-letter",
+      "kind": "contract",
+      "sections": [
+        "§10.5",
+        "§21.2"
+      ],
+      "problems": [],
+      "summary": "A retryable failure leaves the message for redelivery; a non-retryable one is dead-lettered and acked."
+    },
+    {
+      "id": "wake-up-bus.one-message-per-correlation",
+      "kind": "contract",
+      "sections": [
+        "§24.4.3"
+      ],
+      "problems": [],
+      "summary": "After the commit, one WakeUp per correlation ID among the committed events, holding their IDs in append order, with MessageGroupId = correlationId and MessageDeduplicationId = the first event ID.",
+      "only": [
+        "wake-up-bus"
+      ]
+    },
+    {
+      "id": "wake-up-bus.worker-loads-by-id",
+      "kind": "contract",
+      "sections": [
+        "§24.4.3"
+      ],
+      "problems": [],
+      "summary": "The worker loads a WakeUp's events by ID and dispatches them; on a retryable error it leaves the message.",
+      "only": [
+        "wake-up-bus"
+      ]
+    },
+    {
+      "id": "http.processed-answer",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§4.2"
+      ],
+      "problems": [],
+      "summary": "POST of a command answers its CommandDispatchResult as JSON with status processed."
+    },
+    {
+      "id": "http.duplicate-answer",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§14.1"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "summary": "A repeated x-command-id answers 200 with status duplicate and the first run's commandId and events."
+    },
+    {
+      "id": "http.invalid-command-id",
+      "kind": "contract",
+      "sections": [
+        "§26.1"
+      ],
+      "problems": [],
+      "summary": "An x-command-id that isn't a UUID answers 400 with INVALID_COMMAND_ID."
+    },
+    {
+      "id": "http.tenant-header",
+      "kind": "contract",
+      "sections": [
+        "§26.1"
+      ],
+      "problems": [
+        "P6"
+      ],
+      "summary": "x-tenant-id sets the command's tenantId; no header, or an empty one, is no tenant."
+    },
+    {
+      "id": "http.health",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§26.4"
+      ],
+      "problems": [],
+      "summary": "GET /health answers 200 with status ok when the database answers, 503 with status unavailable when it doesn't."
+    },
+    {
+      "id": "http.error-body",
+      "kind": "contract",
+      "sections": [
+        "§22.3"
+      ],
+      "problems": [],
+      "summary": "An error answer's body.error holds code, category, message and retryable; context only for 4xx; never the cause."
+    },
+    {
+      "id": "errors.categories",
+      "kind": "contract",
+      "sections": [
+        "§22.1",
+        "§22.2"
+      ],
+      "problems": [
+        "P5",
+        "P9"
+      ],
+      "summary": "Each code has its category, retryable flag and HTTP status; COMMAND_ALREADY_PROCESSED is domain and not retryable, SAGA_EVENT_EARLY is concurrency and retryable."
+    },
+    {
+      "id": "errors.unknown-error-retried",
+      "kind": "contract",
+      "sections": [
+        "§22.1"
+      ],
+      "problems": [],
+      "summary": "An error that isn't a FrameworkError counts as infrastructure and is retried."
+    },
+    {
+      "id": "schema.matches-columns-json",
+      "kind": "contract",
+      "sections": [
+        "§27.1",
+        "§27.2"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "The port's migrations, applied to an empty database, give the tables of schema/columns.json for its dialect."
+    },
+    {
+      "id": "replay.p1-two-events-one-saga",
+      "kind": "replay",
+      "sections": [
+        "§9.1",
+        "§13.3"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "model": "SagaSave",
+      "bug_configs": [
+        "SagaSave_bug"
+      ],
+      "summary": "Two workers load one saga and each handles a different event; the second save conflicts, reloads and handles its event again, so both events are in the saga."
+    },
+    {
+      "id": "replay.p2-crash-after-dispatch",
+      "kind": "replay",
+      "sections": [
+        "§2.2",
+        "§13.3"
+      ],
+      "problems": [
+        "P2"
+      ],
+      "model": "SagaStep",
+      "bug_configs": [
+        "SagaStep_bug"
+      ],
+      "summary": "A saga dispatches its step's commands, crashes before the save, and the event is redelivered; the resent commands have the same IDs and are duplicates, so the step runs once."
+    },
+    {
+      "id": "replay.p3-crash-between-append-and-mark",
+      "kind": "replay",
+      "sections": [
+        "§11.2",
+        "§14.1"
+      ],
+      "problems": [
+        "P3"
+      ],
+      "model": "RepeatMark",
+      "bug_configs": [
+        "RepeatMark_bug"
+      ],
+      "summary": "An eventual command crashes around its commit and the client retries with the same command ID; the command changes state once."
+    },
+    {
+      "id": "replay.p4-commit-out-of-id-order",
+      "kind": "replay",
+      "sections": [
+        "§3.1",
+        "§18.1"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "model": "Cursor",
+      "bug_configs": [
+        "Cursor_bug"
+      ],
+      "summary": "Two writers take event IDs in one order and commit in the other, and catch-up moves its cursor between the commits; both events are delivered."
+    },
+    {
+      "id": "replay.p5-retry-after-lost-answer",
+      "kind": "replay",
+      "sections": [
+        "§14.1",
+        "§26.1"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "model": null,
+      "bug_configs": [],
+      "summary": "A client loses the answer to a command and resends it with the same x-command-id; it gets 200, duplicate, and the first run's events."
+    },
+    {
+      "id": "replay.p7-compensate-loaded-saga",
+      "kind": "replay",
+      "sections": [
+        "§13.5",
+        "§9.2"
+      ],
+      "problems": [
+        "P7"
+      ],
+      "model": "Compensation",
+      "bug_configs": [
+        "Compensation_bug"
+      ],
+      "summary": "A saga finishes two steps, is saved, and a worker restarts; the failure event loads it from the store and compensates both steps, newest first."
+    },
+    {
+      "id": "replay.p8-resumed-compensation",
+      "kind": "replay",
+      "sections": [
+        "§2.2",
+        "§13.5"
+      ],
+      "problems": [
+        "P8"
+      ],
+      "model": "Compensation",
+      "bug_configs": [
+        "Compensation_bug_ids"
+      ],
+      "summary": "Compensation crashes after saving the first pop; the resumed compensation's commands get IDs from their entries and don't collide with the first entry's."
+    },
+    {
+      "id": "replay.p9-failure-overtakes-save",
+      "kind": "replay",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [
+        "P9"
+      ],
+      "model": "Compensation",
+      "bug_configs": [
+        "Compensation_bug_early"
+      ],
+      "summary": "Step i + 1's failure arrives before step i is saved; it is early and retried, and once step i is saved both steps are compensated."
+    },
+    {
+      "id": "replay.p10-crash-between-save-and-mark",
+      "kind": "replay",
+      "sections": [
+        "§13.3",
+        "§14.2"
+      ],
+      "problems": [
+        "P10"
+      ],
+      "model": "Compensation",
+      "bug_configs": [
+        "Compensation_bug_mark"
+      ],
+      "summary": "A crash, or a second delivery, between a saga's save and its mark; each step is compensated at most once."
+    },
+    {
+      "id": "replay.p11-timeout-after-complete",
+      "kind": "replay",
+      "sections": [
+        "§19.1"
+      ],
+      "problems": [
+        "P11"
+      ],
+      "model": "Timeout",
+      "bug_configs": [
+        "Timeout_bug_fail"
+      ],
+      "summary": "A saga completes between the timeout query and its handling; it stays COMPLETED."
+    },
+    {
+      "id": "replay.p12-late-event-during-claim",
+      "kind": "replay",
+      "sections": [
+        "§19.1",
+        "§13.3"
+      ],
+      "problems": [
+        "P12"
+      ],
+      "model": "Timeout",
+      "bug_configs": [
+        "Timeout_bug_claim"
+      ],
+      "summary": "A late last event races the timeout's first compensation; the saga is never both compensated and COMPLETED."
+    },
+    {
+      "id": "replay.p13-late-event-while-compensating",
+      "kind": "replay",
+      "sections": [
+        "§13.2"
+      ],
+      "problems": [
+        "P13"
+      ],
+      "model": "Timeout",
+      "bug_configs": [
+        "Timeout_bug_late"
+      ],
+      "summary": "A late continueWhen event reaches a saga the timeout is compensating; the saga doesn't restart, and the late step is compensated."
+    },
+    {
+      "id": "replay.p14-late-event-after-failed",
+      "kind": "replay",
+      "sections": [
+        "§13.2",
+        "§2.2"
+      ],
+      "problems": [
+        "P14"
+      ],
+      "model": "Timeout",
+      "bug_configs": [
+        "Timeout_bug_after"
+      ],
+      "summary": "A step finishes after the timeout failed the saga; its compensation is dispatched and the saga stays FAILED."
+    },
+    {
+      "id": "replay.p15-nested-command-rolled-back",
+      "kind": "replay",
+      "sections": [
+        "§11.1",
+        "§11.4"
+      ],
+      "problems": [
+        "P15"
+      ],
+      "model": "NestedStrong",
+      "bug_configs": [
+        "NestedStrong_bug_own"
+      ],
+      "summary": "A saga's strong command runs nested in the outer command, and the outer attempt rolls back; nothing of the nested command stays."
+    },
+    {
+      "id": "replay.p16-nested-conflict",
+      "kind": "replay",
+      "sections": [
+        "§11.1",
+        "§11.5"
+      ],
+      "problems": [
+        "P16"
+      ],
+      "model": "NestedStrong",
+      "bug_configs": [
+        "NestedStrong_bug_retry"
+      ],
+      "summary": "The nested command conflicts; the whole attempt reruns and commits all its events or none."
+    },
+    {
+      "id": "replay.p17-nested-mark-rolled-back",
+      "kind": "replay",
+      "sections": [
+        "§11.1",
+        "§14.1"
+      ],
+      "problems": [
+        "P17"
+      ],
+      "model": "NestedStrong",
+      "bug_configs": [
+        "NestedStrong_bug_mark"
+      ],
+      "summary": "The outer attempt rolls back after the nested command ran; the rerun runs the saga step once, not zero times."
+    },
+    {
+      "id": "replay.p18-strong-saga-next-step",
+      "kind": "replay",
+      "sections": [
+        "§13.3",
+        "§11.4"
+      ],
+      "problems": [
+        "P18"
+      ],
+      "model": "StrongSaga",
+      "bug_configs": [
+        "StrongSaga_bug_order",
+        "StrongSaga_bug_overlay"
+      ],
+      "summary": "A two-step saga in strong mode, every command nested in C1's unit of work; C1 commits with the saga COMPLETED."
+    },
+    {
+      "id": "replay.p19-early-event-never-unblocked",
+      "kind": "replay",
+      "sections": [
+        "§13.3",
+        "§18.3",
+        "§21.2"
+      ],
+      "problems": [
+        "P19"
+      ],
+      "model": null,
+      "bug_configs": [],
+      "summary": "An early event whose step before it is never saved is dead-lettered after the window, catch-up moves on, and a replay after the timeout handles it as a late step."
+    }
+  ]
+}

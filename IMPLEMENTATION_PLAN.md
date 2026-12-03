@@ -168,9 +168,9 @@ Files: README.md, CHANGELOG.md
 Phase S4 · Shared tests and release
 Step S4.1 · Case list
 Files: cases/README.md, cases/cases.json
-[ ] One ID per contract case and replay case, for example saga-store.stale-save-conflicts and replay.p1-two-events-one-saga, each with the § it covers
-[ ] JSON, so every port reads it with its standard library
-[ ] README: a port's build fails when a case in the list has no test, or a test names a case that isn't listed
+[x] One ID per contract case and replay case, for example saga-store.stale-save-conflicts and replay.p1-two-events-one-saga, each with the § it covers
+[x] JSON, so every port reads it with its standard library
+[x] README: a port's build fails when a case in the list has no test, or a test names a case that isn't listed
 Step S4.2 · Replay cases P1–P4
 Files: cases/replay/p1-lost-saga-update.md, cases/replay/p2-step-runs-twice.md, cases/replay/p3-repeat-mark.md, cases/replay/p4-stranded-event.md
 [ ] Each file is its TLA-ID counterexample written as test steps: the actors, each step in order, the crash or late commit, and the result the fix must give
