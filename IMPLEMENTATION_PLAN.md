@@ -41,12 +41,12 @@ Step S1.7 · P7 model: timeouts (#4)
 Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/Timeout_bug_fail.cfgid, tla-id/Timeout_bug_claim.cfgid, tla-id/Timeout_bug_late.cfgid, tla-id/Timeout_bug_after.cfgid, tla-id/README.md
 [x] Model the timeout scheduler racing a late event for the same saga, and two scheduler runs overlapping after a lease expires
 [x] Check: a saga is compensated or failed once, never both, and a late event after the timeout doesn't restart it (P7)
-[ ] A counterexample is recorded as in Step S1.6: a _bug config, a Findings row, a Problems to fix row, a Phase S2 step and boxes in the port plans
+[x] A counterexample is recorded as in Step S1.6: a _bug config, a Findings row, a Problems to fix row, a Phase S2 step and boxes in the port plans
 Step S1.8 · P7 model: nested strong-mode commands (#6)
 Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/NestedStrong_bug_own.cfgid, tla-id/NestedStrong_bug_retry.cfgid, tla-id/NestedStrong_bug_mark.cfgid, tla-id/README.md
 [x] Model a saga dispatching inside the outer command's unit of work, a conflict in the inner command, and the outer retry
 [x] Check: nothing from a failed attempt is visible, and the retried attempt doesn't run the saga step twice (P7)
-[ ] A counterexample is recorded as in Step S1.6, and Findings says which of the S1.6–S1.8 models ran clean
+[x] A counterexample is recorded as in Step S1.6, and Findings says which of the S1.6–S1.8 models ran clean
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save
