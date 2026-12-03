@@ -123,9 +123,9 @@ Files: README.md, CHANGELOG.md
 [x] §5.5: a nested scope inherits the active unit of work rather than replacing it; say so beside the context storage rule
 Step S2.14 · P18: inside a unit of work the saga saves first
 Files: README.md, CHANGELOG.md
-[ ] §13.3: when the handler has joined an active unit of work (a strong command's, §11.1), it finishes the event, the save and the mark of step 7, before it dispatches (step 6). Compensation does the same per entry: it saves the pop, then dispatches the entry's commands. A dispatch that fails rolls the save back with the rest of the unit, so the reason to dispatch first doesn't apply there (P18)
-[ ] §11.4: a read inside a unit of work sees the unit's own writes. A transaction already does. On D1, whose writes wait in one batch until the commit, the unit of work keeps each saga row it holds, and sagaStore.load reads that row before the database; the next save expects the held row's version (P18)
-[ ] §13.3 Early events: inside a unit of work an event is no longer early because of the nesting. One that still is fails the command, and the outermost withRetry doesn't retry it, since it retries only conflicts (§11.5)
+[x] §13.3: when the handler has joined an active unit of work (a strong command's, §11.1), it finishes the event, the save and the mark of step 7, before it dispatches (step 6). Compensation does the same per entry: it saves the pop, then dispatches the entry's commands. A dispatch that fails rolls the save back with the rest of the unit, so the reason to dispatch first doesn't apply there (P18)
+[x] §11.4: a read inside a unit of work sees the unit's own writes. A transaction already does. On D1, whose writes wait in one batch until the commit, the unit of work keeps each saga row it holds, and sagaStore.load reads that row before the database; the next save expects the held row's version (P18)
+[x] §13.3 Early events: inside a unit of work an event is no longer early because of the nesting. One that still is fails the command, and the outermost withRetry doesn't retry it, since it retries only conflicts (§11.5)
 Step S2.15 · P19: an early event waits for a while, not forever
 Files: README.md, CHANGELOG.md
 [ ] §13.1: each saga type has earlyEventWindow, default 15 minutes, set beside steps and stepOf (P19)

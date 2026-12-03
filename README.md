@@ -766,6 +766,11 @@ interface UnitOfWork:
 
 **TransactionalDatabase (D1):** Proxy that collects writes (`prepare().run()` → collected, `prepare().all()` → immediate read, `batch()` → collected). On `commit()`, all collected statements executed in one `db.batch()`.
 
+**A read sees the unit's own writes** (P18). Inside a unit of work, a load returns what the unit has written, not only what is committed. A saga handler run nested in the same unit (§13.3) loads the saga that an outer handler saved a moment before, and must see that save.
+
+- **A transaction** (PostgreSQL, SQLite, in-memory) already does: reads in a transaction see its own uncommitted writes.
+- **On D1** the writes wait in one batch until the commit, and an immediate read goes to the database. So the unit of work keeps each saga row it holds, the row as its last collected save left it, and `sagaStore.load` reads that row before the database. The next save expects the held row's version, which is the version the earlier statement in the batch will have written by the time this one runs.
+
 ### 11.5 ConcurrencyChecker
 
 ```
@@ -906,7 +911,7 @@ Wraps `ProcessManager` as `EventHandler`:
 3. If not found + `startsWhen` match → create new, with version 0.
 4. If not found + no `startsWhen` match → skip.
 5. `saga.handle(event)` → get commands.
-6. Dispatch commands BEFORE saving state (if dispatch fails, state NOT saved → retry with old state).
+6. Dispatch commands BEFORE saving state (if dispatch fails, state NOT saved → retry with old state). Inside an active unit of work the order is the other way round: step 7 first, then step 6 (see **Inside a unit of work** below, P18).
 7. Finish the event, in one write (P10): the versioned save `sagaStore.save(input, expectedVersion)`, with the version kept in step 2 (§9.1), and the `processed_events` mark. When the handling ends the saga, the save writes the terminal status in the same statement: `COMPLETED` with `completedAt`, or `FAILED` with `failureReason`. There is no separate `complete()` or `fail()` call.
 
 **Early events** (P9): step 6 dispatches step `i + 1`'s commands before step 7 saves step `i`, so the event that reports on step `i + 1`, its success or its failure, can arrive before the saga has saved step `i`. Handled on the saga as loaded, it would miss step `i`: a failure would compensate without step `i`'s entry on the stack. So, after step 2 loads the saga, the handler checks the event against `currentStep`:
@@ -916,6 +921,10 @@ Wraps `ProcessManager` as `EventHandler`:
 - the queue consumer leaves the message unacked and retries it with a delay (§10.5), and catch-up stops at it and tries again next run (§18.3), by when step `i` is saved;
 - an event with no step, and one whose step is at or before `c + 1`, is handled as usual.
 
+Inside a unit of work an event is no longer early because of the nesting: the handler saves before it dispatches, and loads see the unit's own writes (P18). An event that is still early there fails the command: `withRetry` retries only `OptimisticConcurrencyError` (§11.5), so the outermost one does not retry it, and a rerun would nest the same way.
+
+**Inside a unit of work** (P18): when the handler has joined an active unit of work (a strong command's, §11.1), it finishes the event first, the save and the mark of step 7, and only then dispatches (step 6). A command it dispatches runs nested in the same call (§11.1), and that command's event can reach this saga before the handler returns. Dispatching first, that event would load the saga before the save that shows it the step: a new saga would not exist yet, and step 4 would skip the event; an existing one would be a step behind, and the event after it would be early. Either way the saga never completes. Saving first is safe here: a dispatch that fails rolls the save back with the rest of the unit, so the reason step 6 comes first outside a unit of work, not saving a state whose commands were never sent, does not apply. Compensation does the same per entry: it saves the pop, then dispatches the entry's commands. Outside a unit of work (the queue consumer, catch-up) the order stays step 6, then step 7.
+
 **One write** (P10): the save that finishes an event and its mark are one write: a transaction, or one D1 batch, in the unit of work of §11.4. The handler joins the active unit of work (a strong command's, §11.1), or begins and commits its own (the queue consumer and catch-up). Inside it the mark is a plain insert, not the idempotent `markProcessed`. As two writes, a crash between them, or a second delivery between them, left a saved saga with no mark, and the event was applied again. In one write:
 
 - a crash leaves both or neither, and a redelivery finds the mark or a saga as it was;
@@ -924,7 +933,7 @@ Wraps `ProcessManager` as `EventHandler`:
 
 **A `SagaTimeout`** (§19.1, P12) is not stored and never redelivered, so it has no mark. Before step 6 the handler claims the saga: it saves it `COMPENSATING` with `expectedVersion = sagaVersion` and dispatches nothing. A conflict there is not retried: the saga moved on, and the error goes to the scheduler, which logs it. After the claim, compensation runs as below, from the claim's version.
 
-**Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Only the last save, which leaves the stack empty and the saga `FAILED`, finishes the event, so only it carries the mark; the saves before it are versioned saves alone. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
+**Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Inside a unit of work each save comes before its entry's dispatch (P18). Only the last save, which leaves the stack empty and the saga `FAILED`, finishes the event, so only it carries the mark; the saves before it are versioned saves alone. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
 
 **On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–7 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again. Inside an active unit of work (a saga run by a strong command's `publishAll`) the handler does not reload in place: the conflict goes up to the outermost `withRetry`, which runs the whole attempt again (§11.5, P16).
 
