@@ -213,6 +213,17 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 
 **Validation:** As for events, with `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID` and `INVALID_COMMAND_CAUSATION_ID`.
 
+**ID:** a fresh UUIDv7 when not provided, as for events, except for a command a saga creates. That command gets an ID derived from the saga type, the event the saga is handling, the command's index and the event's `occurredAt`, so handling the same event again, after a redelivery or a save conflict, makes the same IDs, and the command pipeline drops the resent commands as duplicates (§14.1, P2):
+
+1. `name` = the UTF-8 bytes of `"<sagaType>/<eventId>/<index>"`. `eventId` is the event's `id` in lower-case canonical form; `index` is the command's 0-based position in the list the handler returns, in decimal.
+2. `hash` = SHA-256(`name`).
+3. Bytes 0–5 of the UUID: `event.occurredAt` as Unix milliseconds, 48-bit big-endian.
+4. Bytes 6–15: `hash[0..9]`, then the version (the high nibble of byte 6 set to `7`) and the variant (the top two bits of byte 8 set to `10`).
+
+The result is a valid UUIDv7 that sorts by the event's time. Every port derives the same ID from the same inputs. §13.1 says when the framework applies it.
+
+Test vector: `sagaType = "TransferSaga"`, `eventId = "0190a5b2-7c3e-7000-8000-000000000001"`, `index = 0`, `occurredAt = 2026-01-01T00:00:00.000Z` → `019b76da-a800-7c31-920e-4dc7d8a061fd`.
+
 **Serialization (`SerializedCommand`):** `command_id`, `command_type`, `causation_id`, `correlation_id`, `data`, `metadata`, `timestamp` (ISO 8601). `rehydrate(data, init)` works as for events.
 
 ### 2.3 ValueObject\<T>
@@ -790,8 +801,10 @@ interface ProcessedEventStore:
    - Running saga → return `[]` (ignored).
 4. Validate transition via `SagaStateMachine`.
 5. If invalid → throw appropriate error.
-6. Execute handler → get commands.
+6. Execute handler → get commands. The framework sets each command's envelope: `id` derived from the saga type, `event.id`, the command's index and `event.occurredAt` (§2.2), `correlationId = sagaId` and `causationId = event.id` (§13.4). An `id` the handler gave the command is replaced.
 7. Apply transition (update status if needed).
+
+**Deterministic handlers** (P2): for a given event and saga state, a handler returns the same commands, with the same fields, in the same order. It reads no clock, random number or outside state; a time it needs comes from the event (`occurredAt`) or the saga state. §13.3 handles an event again after a redelivery or a save conflict, and the derived IDs only make that safe when each index names the same command as before: a handler that returns something else at index `i` has its command dropped as a duplicate of the earlier one.
 
 **Convention:**
 

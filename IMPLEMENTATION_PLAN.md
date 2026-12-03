@@ -57,8 +57,8 @@ Files: README.md, CHANGELOG.md
 [x] CHANGELOG.md is new, with an "Unreleased (v1.1.0)" section
 Step S2.2 · P2: derived saga command IDs
 Files: README.md, CHANGELOG.md
-[ ] §2.2 and §13.1: a command a saga creates gets a UUIDv7 derived from "<sagaType>/<eventId>", its index and the event's occurredAt, so a redelivery makes the same IDs (P2)
-[ ] State the rule the ports already follow: a saga handler is deterministic for a given event and state
+[x] §2.2 and §13.1: a command a saga creates gets a UUIDv7 derived from "<sagaType>/<eventId>", its index and the event's occurredAt, so a redelivery makes the same IDs (P2)
+[x] State the rule the ports already follow: a saga handler is deterministic for a given event and state
 Step S2.3 · P3: the repeat mark in eventual mode
 Files: README.md, CHANGELOG.md
 [ ] §11.2 and §14.1: in eventual mode the events and the processed_commands mark are one atomic write (a transaction, or one D1 batch), and the bus publishes only after it commits (P3)
