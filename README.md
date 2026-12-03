@@ -1594,7 +1594,7 @@ Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_s
 - **`events`** holds the stream mapping too: `(stream_id, stream_version)` is unique, which is how a stale writer is caught (§7.3). There is no `stream_events` table. `position` is the event's place in commit order (§3.1, P4). On D1 it is the AUTOINCREMENT key, since D1 has one writer (§24.3). On SQLite and PostgreSQL `seq` is the insert-order key and `position` is NULL until the Sequencer gives it (§24.4.1); the partial index finds those rows.
 - **`counters`** has one row, `event-position`, the Sequencer's counter; `0002` adds it. D1 has no Sequencer and no `counters` table.
 - **`locks.expires_at`** is epoch milliseconds, not a timestamp.
-- **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before `0002` gets version 1 and an empty stack.
+- **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before `0002` gets version 1 and an empty stack. `current_step` is NOT NULL, so `''` stores a `currentStep` of null (§9.2), as `''` stores no `handler_instance`.
 - **`processed_commands.result`** is the first run's result as JSON (§14.1); NULL on marks written before `0002`.
 - **`schema_migrations`** is kept by the port's migration tool, under that tool's name and columns: Cloudflare's wrangler keeps `d1_migrations`, sqlx keeps `_sqlx_migrations`. One row per applied file. It is not in `schema/` or `columns.json`. A provider's `initialize()` applies the files it doesn't list (§24.4, §26.4).
 

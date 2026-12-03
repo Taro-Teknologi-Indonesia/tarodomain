@@ -176,6 +176,9 @@ Files: schema/d1/0002_saga_version_result.sql, schema/sqlite/0002_saga_version_r
 [x] 0002_saga_version_result_tenant.sql becomes 0002_saga_version_result.sql in every directory, without the tenant_id columns (P6) (Schema)
 [x] columns.json: no tenant_id, and the renamed files' hashes. The released-file rule doesn't block this: the tags that held the old files are taken back (Step S4.7), and nothing had applied them
 [x] python3 schema/check.py --require postgres passes on D1, SQLite and PostgreSQL 16
+Step S3.6 · current_step stores a null currentStep as ''
+Files: README.md, CHANGELOG.md
+[x] §27.1: sagas.current_step is NOT NULL, so '' stores a currentStep of null (§9.2), as '' stores no handler_instance. Making it nullable would rebuild the table on D1 and SQLite (P9) (Schema)
 Phase S4 · Shared tests and release
 Step S4.1 · Case list
 Files: cases/README.md, cases/cases.json
