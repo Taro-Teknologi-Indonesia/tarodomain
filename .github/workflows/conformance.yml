@@ -1,0 +1,24 @@
+name: conformance
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    name: type-check and dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: conformance
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - run: npm install --no-audit --no-fund
+
+      - run: npm run check

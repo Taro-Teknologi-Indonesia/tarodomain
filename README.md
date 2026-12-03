@@ -1535,6 +1535,7 @@ class CloudflareWorker:
 **HTTP rules**, for every entry point that takes commands (also §26.4):
 
 - **Tenant:** the `x-tenant-id` header sets the command's `tenantId` (P6). No header, no tenant: `tenantId` is null, and nothing derives one from the URL, the body or an auth token. An empty header counts as no header.
+- **Correlation:** the `x-request-id` header sets the command's `correlationId` (§28.2); it must be a UUID (`INVALID_COMMAND_CORRELATION_ID`). Without it the command gets a fresh one, a new trace root (§2.1).
 - **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
 - **Answer:** the `CommandDispatchResult` (§4.2) as JSON, with `"status": "processed"` the first time. A repeated `x-command-id` is answered `200` with `"status": "duplicate"` and the stored result of the first run: the same `commandId` and `events` (§14.1, P5). A repeat is never an error answer.
 

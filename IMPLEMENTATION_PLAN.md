@@ -182,6 +182,46 @@ Files: conformance/features/bank.feature, conformance/features/repeat.feature, c
 [x] Tenant: x-tenant-id reaches the saga's commands and the stored events (P6)
 [x] Catch-up: events committed out of order all reach the read model (P4)
 [x] Scenarios are tagged @strong or @eventual
+Step S4.5 releases v2.0.0
+Phase S3 · Schema files
+Step S3.1 · D1 schema
+Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
+[x] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
+[x] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
+[x] 0002 adds sagas.compensations (TEXT NOT NULL DEFAULT '[]'), the stored compensation stack of §9.2 (P7) (Schema)
+[x] Check that 0001's events table has an INTEGER PRIMARY KEY AUTOINCREMENT key, the position of §24.3. If it doesn't, 0002 rebuilds events with one, numbering the existing rows in their current order (P4) (Schema)
+[x] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
+Step S3.2 · SQLite and PostgreSQL schema
+Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
+[x] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
+[x] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result and compensations on PostgreSQL) (Schema)
+[x] SQLite's events key is checked as D1's is. Found: Rust's SQLite and PostgreSQL 0001 already have events.position (NULL until the Sequencer gives it, UNIQUE), seq as the insert-order key, a partial index on the rows WHERE position IS NULL, and the counters table. 0002 adds the event-position row, starting after the highest position; events still NULL get positions from the Sequencer in insert order (P4) (Schema)
+Step S3.3 · Machine-readable schema and its check
+Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
+[x] columns.json: each table's columns in order, with the type per dialect, nullability, default, the primary key, unique keys and indexes, plus the allowed extras (Serverpod's id) (Schema)
+[x] check.py applies each directory to an empty database (SQLite in memory, PostgreSQL 16 as a CI service) and compares the result with columns.json
+[x] Every port's schema test reads columns.json through its spec/ submodule. The rule and how the test compares are in schema/README.md; the tests themselves land in each port
+Step S3.4 · §27 rewritten
+Files: README.md, CHANGELOG.md
+[x] §27.1: the eleven tables with columns, keys and indexes, pointing at schema/. stream_events is gone; counters, locks and schema_migrations are defined (Schema)
+[x] §27.2: the types per dialect: D1 and SQLite, PostgreSQL, Serverpod (Schema)
+Phase S4 · Shared tests and release
+Step S4.1 · Case list
+Files: cases/README.md, cases/cases.json
+[x] One ID per contract case and replay case, for example saga-store.stale-save-conflicts and replay.p1-two-events-one-saga, each with the § it covers
+[x] JSON, so every port reads it with its standard library
+[x] README: a port's build fails when a case in the list has no test, or a test names a case that isn't listed
+Step S4.2 · Replay cases P1–P4
+Files: cases/replay/p1-lost-saga-update.md, cases/replay/p2-step-runs-twice.md, cases/replay/p3-repeat-mark.md, cases/replay/p4-stranded-event.md
+[x] Each file is its TLA-ID counterexample written as test steps: the actors, each step in order, the crash or late commit, and the result the fix must give
+[x] Each case's ID is in cases.json
+Step S4.3 · Conformance features
+Files: conformance/features/bank.feature, conformance/features/repeat.feature, conformance/features/tenant.feature, conformance/features/catch-up.feature
+[x] Bank: open, deposit, transfer, a failed transfer that compensates, and the balance read model
+[x] Repeat: the same x-command-id twice gives 200, duplicate and the first result (P5)
+[x] Tenant: x-tenant-id reaches the saga's commands and the stored events (P6)
+[x] Catch-up: events committed out of order all reach the read model (P4)
+[x] Scenarios are tagged @strong or @eventual
 Step S4.4 · Conformance runner
 Files: conformance/package.json, conformance/cucumber.mjs, conformance/steps/http.steps.ts, conformance/README.md
 [ ] Cucumber.js; settings BASE_URL and MODE (strong or eventual), which pick the scenarios

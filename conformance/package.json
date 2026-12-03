@@ -1,0 +1,20 @@
+{
+  "name": "tarodomain-conformance",
+  "private": true,
+  "version": "2.0.0",
+  "description": "Runs the TaroDomain conformance features against a port's bank example over HTTP.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.6"
+  },
+  "scripts": {
+    "test": "NODE_OPTIONS='--import tsx' cucumber-js",
+    "check": "tsc --noEmit && NODE_OPTIONS='--import tsx' cucumber-js --dry-run"
+  },
+  "devDependencies": {
+    "@cucumber/cucumber": "^11.0.0",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
