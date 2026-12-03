@@ -235,6 +235,15 @@ The same entry always gives the same IDs, whichever event or run pops it, so a c
 
 Test vector: `sagaType = "TransferSaga"`, `sagaId = "0190a5b2-7c3e-7000-8000-0000000000aa"`, `position = 1`, `stepName = "refundWithdrawal"`, `index = 0`, `startedAt = 2026-01-01T00:00:00.000Z` → `019b76da-a800-72c5-bb95-a1ce0e8fb2dc`.
 
+**A command that undoes a late step** on a `FAILED` saga (§13.2, P14) gets a third derivation. Such a command comes from no stack entry, so it names no position:
+
+1. `name` = the UTF-8 bytes of `"<sagaType>/<sagaId>/late/<stepName>/<index>"`. `stepName` is the late step's name; `index` is the command's 0-based position in the list its factory returns.
+2. Bytes 0–5: the saga's `startedAt` as Unix milliseconds.
+
+The `late` segment keeps these IDs apart from every stack entry's, so no port has to count positions from 1 to stay clear of a real entry. A step finishes at most once, so its name is enough to tell its late undo from any other.
+
+Test vector: the compensating command's inputs, with `late` in place of `compensate/1`: `"TransferSaga/0190a5b2-7c3e-7000-8000-0000000000aa/late/refundWithdrawal/0"`, `startedAt = 2026-01-01T00:00:00.000Z` → `019b76da-a800-76ae-bbae-7d0b71e24743`.
+
 **Serialization (`SerializedCommand`):** `command_id`, `command_type`, `causation_id`, `correlation_id`, `tenant_id` (nullable), `data`, `metadata`, `timestamp` (ISO 8601). `rehydrate(data, init)` works as for events.
 
 ### 2.3 ValueObject\<T>
@@ -906,7 +915,7 @@ FAILED + (other) → SagaAlreadyCompletedError
 A **late step** is one whose success is reported after the saga has started compensating, typically after a timeout (§19.1): its command was sent before compensation began and finished later.
 
 - **Held** (`COMPENSATING`, P13): the handler runs, so the step's compensation is registered (`registerCompensation`, §13.5), but none of the commands it returns are dispatched: the saga never moves forward again. `completedWhen` does not complete the saga. The step is compensated with the rest of the stack: its entry is now on top, and the handler goes on to compensate as for `compensateWhen` (§13.3), popping it first. Before this rule the handler's forward commands restarted a saga being compensated, and a late `completedWhen` completed it.
-- **Undone** (`FAILED`, P14): the saga has nothing left to compensate, but the late step did finish, so it must be undone. The handler runs only to learn which compensation it registers; it dispatches the commands of that entry's factory and nothing else, and the saga stays `FAILED`, unchanged. The commands' IDs are derived as for a stack entry (§2.2) at position 0, which no saved entry has. The event is not an error: it is marked processed and acked (§13.3). Before this rule it was rejected with `SagaAlreadyCompletedError` and acked, and the step was never undone.
+- **Undone** (`FAILED`, P14): the saga has nothing left to compensate, but the late step did finish, so it must be undone. The handler runs only to learn which compensation it registers; it dispatches the commands of that entry's factory and nothing else, and the saga stays `FAILED`, unchanged. The commands' IDs are derived for a late step (§2.2): from the saga type, the saga ID, the step's name and the command's index. The event is not an error: it is marked processed and acked (§13.3). Before this rule it was rejected with `SagaAlreadyCompletedError` and acked, and the step was never undone.
 
 ### 13.3 SagaEventHandler
 

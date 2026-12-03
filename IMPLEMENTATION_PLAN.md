@@ -135,9 +135,9 @@ Files: README.md, CHANGELOG.md
 [x] §13.3: a saga left waiting on a dead-lettered event is ended by its timeout (§19.1). A replay after that finds it compensating or failed and handles the event as a late step (P13, P14)
 Step S2.16 · P14: a late step's commands get IDs of their own
 Files: README.md, CHANGELOG.md
-[ ] §2.2: a third derivation, for the commands that undo a late step on a FAILED saga: name = "<sagaType>/<sagaId>/late/<stepName>/<index>", and bytes 0–5 the saga's startedAt. It names no stack position, so no port has to count positions from 1 to stay clear of a real entry (P14)
-[ ] Test vector: the compensating command's inputs, with late in place of compensate/1 → 019b76da-a800-76ae-bbae-7d0b71e24743
-[ ] §13.2 Undone: the IDs are derived for a late step (§2.2), no longer "at position 0"
+[x] §2.2: a third derivation, for the commands that undo a late step on a FAILED saga: name = "<sagaType>/<sagaId>/late/<stepName>/<index>", and bytes 0–5 the saga's startedAt. It names no stack position, so no port has to count positions from 1 to stay clear of a real entry (P14)
+[x] Test vector: the compensating command's inputs, with late in place of compensate/1 → 019b76da-a800-76ae-bbae-7d0b71e24743
+[x] §13.2 Undone: the IDs are derived for a late step (§2.2), no longer "at position 0"
 Step S2.17 · v2.0.0: declared steps checked, breaking changes listed
 Files: README.md, CHANGELOG.md
 [ ] §13.1 and §25: building the app fails with a configuration error, SAGA_STEPS_UNDECLARED, when a saga type has no steps, or when an event that one of its continueWhen, compensateWhen or completedWhen handlers takes has no step in stepOf. The starting event and SagaTimeout need none. §22.2 lists the code (P9)
