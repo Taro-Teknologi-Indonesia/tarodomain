@@ -555,23 +555,30 @@ Snapshot: SnapshotInput + { createdAt }
 
 ```
 interface SagaStoreAdapter:
-  save(input: SagaSaveInput) → void               // upsert
+  save(input: SagaSaveInput, expectedVersion) → void  // versioned: 0 for a new saga
   load(sagaType, sagaId) → SagaRecord | null
   loadByCorrelationId(sagaType, correlationId) → SagaRecord | null  // sagaId = correlationId
-  complete(sagaType, sagaId) → void                // partial update, idempotent
-  fail(sagaType, sagaId, reason) → void           // partial update, idempotent
+  complete(sagaType, sagaId) → void                // partial update, bumps version, idempotent
+  fail(sagaType, sagaId, reason) → void           // partial update, bumps version, idempotent
   loadByStatus(status, options?) → SagaRecord[]   // ordered by updated_at ASC
   loadTimedOut(beforeTime, options?) → SagaRecord[]  // status IN (RUNNING, COMPENSATING)
   delete(sagaType, sagaId) → void
   count(sagaType?, status?) → int
 ```
 
+**Versioned save.** `save` writes only if the stored version equals `expectedVersion`. A saga with no row has version 0, so a new saga is saved with `expectedVersion = 0`, and a successful save stores `expectedVersion + 1`. A different stored version (including a row that already exists when `expectedVersion = 0`) is a conflict: nothing is written, and `save` throws `OptimisticConcurrencyError` (code `OPTIMISTIC_CONCURRENCY`, category `concurrency`, retryable) with `sagaType`, `sagaId`, `expectedVersion` and `actualVersion` in its context. Last-writer-wins upserts are not allowed: two runs that load the same saga and both save would lose one run's transition (P1).
+
+- **At SQL level:** a new saga is `INSERT INTO sagas (..., version) VALUES (..., 1)`, and a primary-key violation is a conflict. An existing saga is `UPDATE sagas SET ..., version = version + 1 WHERE saga_type = ? AND saga_id = ? AND version = ?`, and 0 rows affected is a conflict.
+- **`complete` and `fail`** set the status (and `completedAt` or `failureReason`) and bump the version by 1, so a run that loaded the saga before them conflicts on its next save. On a saga that already has that status they change nothing.
+
 ### 9.2 Saga Record
 
 ```
 SagaSaveInput: { sagaId, sagaType, correlationId, state, status, currentStep, failureReason? }
-SagaRecord: SagaSaveInput + { startedAt, updatedAt, completedAt? }
+SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }
 ```
+
+`version` is the saga row's version: 1 after the first save, and 1 higher after every `save`, `complete` and `fail`. A caller passes the `version` it loaded as `expectedVersion` to its next `save` (§9.1).
 
 **Primary key:** `(saga_type, saga_id)`.
 `saga_id` = `correlation_id` from the starting event.
@@ -819,14 +826,16 @@ FAILED + (any) → SagaAlreadyCompletedError
 Wraps `ProcessManager` as `EventHandler`:
 
 1. Idempotency: `processedEvents.exists(sagaType, sagaId, eventId)`.
-2. Load saga: `sagaStore.load(sagaType, event.correlationId)`.
-3. If not found + `startsWhen` match → create new.
+2. Load saga: `sagaStore.load(sagaType, event.correlationId)`, and keep the record's `version`.
+3. If not found + `startsWhen` match → create new, with version 0.
 4. If not found + no `startsWhen` match → skip.
 5. `saga.handle(event)` → get commands.
 6. Dispatch commands BEFORE saving state (if dispatch fails, state NOT saved → retry with old state).
-7. Save saga state.
+7. Save saga state: `sagaStore.save(input, expectedVersion)`, with the version kept in step 2 (§9.1).
 8. Terminal: `sagaStore.complete()` or `sagaStore.fail()`.
 9. Mark as processed.
+
+**On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–8 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again.
 
 ### 13.4 Saga Correlation
 

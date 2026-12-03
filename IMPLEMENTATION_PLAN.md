@@ -51,10 +51,10 @@ Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save
 Files: README.md, CHANGELOG.md
-[ ] §9.1: save takes expectedVersion (0 for a new saga). A different stored version is OPTIMISTIC_CONCURRENCY, retryable, with sagaType, sagaId and both versions. complete and fail bump the version (P1)
-[ ] §9.2: SagaRecord.version (P1)
-[ ] §13.3: on a conflict the handler reloads the saga and handles the event again; derived command IDs make the resent commands duplicates (P1)
-[ ] CHANGELOG.md is new, with an "Unreleased (v1.1.0)" section
+[x] §9.1: save takes expectedVersion (0 for a new saga). A different stored version is OPTIMISTIC_CONCURRENCY, retryable, with sagaType, sagaId and both versions. complete and fail bump the version (P1)
+[x] §9.2: SagaRecord.version (P1)
+[x] §13.3: on a conflict the handler reloads the saga and handles the event again; derived command IDs make the resent commands duplicates (P1)
+[x] CHANGELOG.md is new, with an "Unreleased (v1.1.0)" section
 Step S2.2 · P2: derived saga command IDs
 Files: README.md, CHANGELOG.md
 [ ] §2.2 and §13.1: a command a saga creates gets a UUIDv7 derived from "<sagaType>/<eventId>", its index and the event's occurredAt, so a redelivery makes the same IDs (P2)
