@@ -96,8 +96,8 @@ Files: README.md, CHANGELOG.md
 [x] §9.2 and §13.1: currentStep identifies the step the saga last saved, so the handler can make that check (P9)
 Step S2.10 · P10: saga save and mark in one write
 Files: README.md, CHANGELOG.md
-[ ] §13.3 and §14.2: the save that finishes an event and its processed_events mark are one write (a transaction, or one D1 batch), using the unit of work of Step S2.3. The mark's key rejects the write when another run has already marked the event, and the run acks it as a repeat (P10)
-[ ] Steps 7–9 of §13.3 become one step; complete and fail are part of that write
+[x] §13.3 and §14.2: the save that finishes an event and its processed_events mark are one write (a transaction, or one D1 batch), using the unit of work of Step S2.3. The mark's key rejects the write when another run has already marked the event, and the run acks it as a repeat (P10)
+[x] Steps 7–9 of §13.3 become one step; complete and fail are part of that write
 Step S2.11 · P11, P12: the timeout claims the saga
 Files: README.md, CHANGELOG.md
 [ ] §19.1: when handling the SagaTimeout throws, the scheduler logs the error and leaves the saga as it is; step 3, "if the timeout handler throws, mark the saga FAILED", goes. A saga that ended or moved on after the query is no longer timed out, and one that still is is found by the next run (P11)

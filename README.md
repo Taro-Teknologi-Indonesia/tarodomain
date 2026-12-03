@@ -889,9 +889,7 @@ Wraps `ProcessManager` as `EventHandler`:
 4. If not found + no `startsWhen` match → skip.
 5. `saga.handle(event)` → get commands.
 6. Dispatch commands BEFORE saving state (if dispatch fails, state NOT saved → retry with old state).
-7. Save saga state: `sagaStore.save(input, expectedVersion)`, with the version kept in step 2 (§9.1).
-8. Terminal: `sagaStore.complete()` or `sagaStore.fail()`.
-9. Mark as processed.
+7. Finish the event, in one write (P10): the versioned save `sagaStore.save(input, expectedVersion)`, with the version kept in step 2 (§9.1), and the `processed_events` mark. When the handling ends the saga, the save writes the terminal status in the same statement: `COMPLETED` with `completedAt`, or `FAILED` with `failureReason`. There is no separate `complete()` or `fail()` call.
 
 **Early events** (P9): step 6 dispatches step `i + 1`'s commands before step 7 saves step `i`, so the event that reports on step `i + 1`, its success or its failure, can arrive before the saga has saved step `i`. Handled on the saga as loaded, it would miss step `i`: a failure would compensate without step `i`'s entry on the stack. So, after step 2 loads the saga, the handler checks the event against `currentStep`:
 
@@ -900,9 +898,15 @@ Wraps `ProcessManager` as `EventHandler`:
 - the queue consumer leaves the message unacked and retries it with a delay (§10.5), and catch-up stops at it and tries again next run (§18.3), by when step `i` is saved;
 - an event with no step, and one whose step is at or before `c + 1`, is handled as usual.
 
-**Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Once the stack is empty, the saga is `FAILED` in the same versioned save that removes the last entry. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
+**One write** (P10): the save that finishes an event and its mark are one write: a transaction, or one D1 batch, in the unit of work of §11.4. The handler joins the active unit of work (a strong command's, §11.1), or begins and commits its own (the queue consumer and catch-up). Inside it the mark is a plain insert, not the idempotent `markProcessed`. As two writes, a crash between them, or a second delivery between them, left a saved saga with no mark, and the event was applied again. In one write:
 
-**On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–8 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again.
+- a crash leaves both or neither, and a redelivery finds the mark or a saga as it was;
+- when another run has already marked the event, the mark's key rejects the write, nothing is saved, and the run acks the event as a repeat, without handling it again;
+- **at SQL level:** `UPDATE sagas ... WHERE ... AND version = ?` (or the `INSERT` of a new saga) and `INSERT INTO processed_events (handler_name, handler_instance, event_id) VALUES (?, ?, ?)` in one batch or transaction. 0 rows on the update is a conflict (§9.1); a key violation on the insert is a repeat.
+
+**Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Only the last save, which leaves the stack empty and the saga `FAILED`, finishes the event, so only it carries the mark; the saves before it are versioned saves alone. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
+
+**On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–7 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again.
 
 ### 13.4 Saga Correlation
 
@@ -972,7 +976,7 @@ CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, event
 
 **Table:** `processed_events` (PK: `(handler_name, handler_instance, event_id)`).
 
-Already covered in sections 12.3 and 13.3.
+Already covered in sections 12.3 and 13.3. For a saga, the mark and the save that finishes the event are one write, and the mark's key turns a second run of the same event into a repeat, acked without being handled (§13.3, P10).
 
 **TTL:** 30-day retention.
 
