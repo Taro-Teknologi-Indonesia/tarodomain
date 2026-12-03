@@ -100,20 +100,20 @@ Files: README.md, CHANGELOG.md
 [ ] Steps 7–9 of §13.3 become one step; complete and fail are part of that write
 Step S2.11 · P11, P12: the timeout claims the saga
 Files: README.md, CHANGELOG.md
-[ ] §19.1: when handling the SagaTimeout throws, the scheduler logs the error and leaves the saga as it is. Remove step 3, "If timeout handler throws → mark saga as FAILED". A saga that ended or moved on after the query is no longer timed out, and one that is still timed out is found by the next run (P11)
-[ ] §19.1: the no-handler path, sagaStore.fail, is a versioned write with the version the query read, so it cannot fail a saga that completed after the query (P11)
+[ ] §19.1: when handling the SagaTimeout throws, the scheduler logs the error and leaves the saga as it is; step 3, "if the timeout handler throws, mark the saga FAILED", goes. A saga that ended or moved on after the query is no longer timed out, and one that still is is found by the next run (P11)
+[ ] §19.1: the no-handler path, sagaStore.fail, is a versioned write with the version the query read, so it can't fail a saga that completed after the query (P11)
 [ ] §19.1 and §13.3: compensateWhenSagaTimeout first saves the saga COMPENSATING, a versioned write that dispatches nothing, and only then pops the stack. A conflict there means the saga moved on, and the scheduler drops it (P12)
-[ ] §19.1: the lease saves work and doesn't make the saga correct; two runs overlapping after it expires are safe with the versioned save
+[ ] §19.1: the lease saves work but doesn't make the saga correct; two runs overlapping after it expires are safe with the versioned save
 Step S2.12 · P13, P14: a late event after the timeout
 Files: README.md, CHANGELOG.md
-[ ] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen does not complete the saga. The step is compensated with the rest of the stack (P13)
-[ ] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a saga that FAILED dispatches that step's compensation, and nothing else; the saga stays FAILED. The event is not an error (P14)
+[ ] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen doesn't complete the saga. The step is compensated with the rest of the stack (P13)
+[ ] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a FAILED saga dispatches that step's compensation and nothing else, and the saga stays FAILED. The event is not an error (P14)
 Step S2.13 · P15–P17: a nested strong command joins the unit of work
 Files: README.md, CHANGELOG.md
 [ ] §11.1 and §11.4: a command dispatched while a unit of work is active (a saga's command in strong mode) joins it: its pipeline doesn't begin, commit or roll back, and its writes commit with the outer command's or not at all (P15)
 [ ] §11.1 and §11.5: inside an active unit of work nothing is retried in place. A conflict, in a nested command or in a saga's versioned save, goes up to the outermost withRetry, which rolls the whole attempt back and runs it again (P16)
 [ ] §11.1 step 3 and §14.1: a nested command's processed_commands mark is written in the unit of work its events are in, so a rolled-back attempt leaves no mark (P17)
-[ ] §5.5: the active unit of work is inherited by a nested scope, not replaced; say it beside the context storage rule
+[ ] §5.5: a nested scope inherits the active unit of work rather than replacing it; say so beside the context storage rule
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
