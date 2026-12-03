@@ -226,6 +226,15 @@ The result is a valid UUIDv7 that sorts by the event's time. Every port derives 
 
 Test vector: `sagaType = "TransferSaga"`, `eventId = "0190a5b2-7c3e-7000-8000-000000000001"`, `index = 0`, `occurredAt = 2026-01-01T00:00:00.000Z` → `019b76da-a800-7c31-920e-4dc7d8a061fd`.
 
+**A compensating command** (one a compensation factory returns, §13.5) gets its ID from its stack entry, not from the event being handled (P8). Compensation pops one entry per save, and a resumed compensation is a new handling, so an ID from the event and an index counted within that handling would restart at 0 and collide with a command sent before. The same algorithm, with:
+
+1. `name` = the UTF-8 bytes of `"<sagaType>/<sagaId>/compensate/<position>/<stepName>/<index>"`. `position` is the entry's 1-based place in the stack, counted from the oldest; `stepName` is the entry's name; `index` is the command's 0-based position in the list the entry's factory returns.
+2. Bytes 0–5: the saga's `startedAt` as Unix milliseconds, in place of `event.occurredAt`.
+
+The same entry always gives the same IDs, whichever event or run pops it, so a crash between dispatching an entry's commands and saving the pop resends them as duplicates.
+
+Test vector: `sagaType = "TransferSaga"`, `sagaId = "0190a5b2-7c3e-7000-8000-0000000000aa"`, `position = 1`, `stepName = "refundWithdrawal"`, `index = 0`, `startedAt = 2026-01-01T00:00:00.000Z` → `019b76da-a800-72c5-bb95-a1ce0e8fb2dc`.
+
 **Serialization (`SerializedCommand`):** `command_id`, `command_type`, `causation_id`, `correlation_id`, `tenant_id` (nullable), `data`, `metadata`, `timestamp` (ISO 8601). `rehydrate(data, init)` works as for events.
 
 ### 2.3 ValueObject\<T>
@@ -603,9 +612,11 @@ interface SagaStoreAdapter:
 ### 9.2 Saga Record
 
 ```
-SagaSaveInput: { sagaId, sagaType, correlationId, tenantId?, state, status, currentStep, failureReason? }
+SagaSaveInput: { sagaId, sagaType, correlationId, tenantId?, state, status, currentStep, compensations, failureReason? }
 SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }
 ```
+
+`compensations` is the compensation stack (§13.5, P7): a JSON array of step names, oldest first, in its own column, `sagas.compensations`, not inside `state`. The framework owns it and user state never holds it. An empty stack is `[]`.
 
 `version` is the saga row's version: 1 after the first save, and 1 higher after every `save`, `complete` and `fail`. A caller passes the `version` it loaded as `expectedVersion` to its next `save` (§9.1).
 
@@ -820,7 +831,7 @@ interface ProcessedEventStore:
 - `status: SagaStatus` — `RUNNING` | `COMPENSATING` | `COMPLETED` | `FAILED`.
 - `currentStep: string | null` — last-executed handler name.
 - `failureReason: string | null` — set when `FAILED`.
-- `compensations: CompensationStack` — LIFO stack of compensable actions.
+- `compensations: CompensationStack` — LIFO stack of step names, saved with the saga (§13.5, P7).
 
 **`handle(event)` flow:**
 
@@ -831,7 +842,7 @@ interface ProcessedEventStore:
    - Running saga → return `[]` (ignored).
 4. Validate transition via `SagaStateMachine`.
 5. If invalid → throw appropriate error.
-6. Execute handler → get commands. The framework sets each command's envelope: `id` derived from the saga type, `event.id`, the command's index and `event.occurredAt` (§2.2), `correlationId = sagaId`, `causationId = event.id` (§13.4) and `tenantId = event.tenantId` (§28.2). An `id` the handler gave the command is replaced.
+6. Execute handler → get commands. A `compensateWhen` handler gets its commands from the stack, one entry at a time (§13.5). The framework sets each command's envelope: `id` derived from the saga type, `event.id`, the command's index and `event.occurredAt` (§2.2), `correlationId = sagaId`, `causationId = event.id` (§13.4) and `tenantId = event.tenantId` (§28.2). An `id` the handler gave the command is replaced. A compensating command's `id` comes from its stack entry instead (§2.2, P8).
 7. Apply transition (update status if needed).
 
 **Deterministic handlers** (P2): for a given event and saga state, a handler returns the same commands, with the same fields, in the same order. It reads no clock, random number or outside state; a time it needs comes from the event (`occurredAt`) or the saga state. §13.3 handles an event again after a redelivery or a save conflict, and the derived IDs only make that safe when each index names the same command as before: a handler that returns something else at index `i` has its command dropped as a duplicate of the earlier one.
@@ -878,6 +889,8 @@ Wraps `ProcessManager` as `EventHandler`:
 8. Terminal: `sagaStore.complete()` or `sagaStore.fail()`.
 9. Mark as processed.
 
+**Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Once the stack is empty, the saga is `FAILED` in the same versioned save that removes the last entry. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
+
 **On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–8 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again.
 
 ### 13.4 Saga Correlation
@@ -893,15 +906,18 @@ Wraps `ProcessManager` as `EventHandler`:
 
 ### 13.5 CompensationStack
 
-LIFO stack of compensable actions:
+LIFO stack of step names, saved with the saga (P7):
 
 ```
-registerCompensation(factory: () => Command[], description?) → void
-getCompensationCommands() → Command[]  // pops ALL, returns in reverse order
-popCompensation() → Command[]  // pops ONE (step-by-step)
+compensation(stepName, factory: (state) => Command[]) → void  // declared once per saga type
+registerCompensation(stepName) → void   // in a handler: push the step's name
+popCompensation() → Command[]           // pop ONE entry, call its factory
 ```
 
-Factory is called at compensation time (not registration time) — saga state is current. NOT persisted — runtime only, rebuilt on replay.
+- **Stored as names.** The stack is a list of step names, oldest first, saved with the saga (`SagaRecord.compensations`, §9.2). A function can't be stored; a name can, and a saga loaded from the store has the stack it was saved with.
+- **Each name maps to its factory.** A saga type declares one factory per step name. `registerCompensation` with a name that has no factory is `INVALID_CONFIGURATION`. The factory is called at compensation time, with the saga's state as loaded then, not at registration.
+- **One entry at a time.** `compensateWhen` pops one entry, dispatches its commands, and the handler saves the saga, then the next; once the stack is empty the saga is `FAILED`, in the same versioned save (§13.3). Popping the whole stack before saving (the old `getCompensationCommands`) is gone.
+- **IDs from the entry.** A compensating command's ID is derived from the saga type, the saga ID, the entry's position, its step name and the command's index (§2.2, P8).
 
 ---
 
@@ -1027,20 +1043,23 @@ On retry: reload aggregate (gets latest version) → re-execute command → re-s
 LIFO stack on `ProcessManager`:
 
 ```ts
-// In each continueWhen handler:
-this.registerCompensation(
-  () => [new RefundMoney(this.state.from, this.state.amount)],
-  'refund withdrawal',
-);
+// Declared once per saga type: each step name maps to its factory.
+static compensations = {
+  refundWithdrawal: (state) => [new RefundMoney(state.from, state.amount)],
+  reverseDeposit:   (state) => [new ReverseDeposit(state.to, state.amount)],
+};
 
-// In compensateWhen handler:
+// In each continueWhen handler, once the step is done:
+this.registerCompensation('refundWithdrawal');
+
+// In the compensateWhen handler:
 compensateWhenTransferFailed(e) {
-  return this.getCompensationCommands();
-  // Returns: [ReverseDeposit, RefundMoney] — step 2 first, step 1 second
+  return this.popCompensation();
+  // First save: [ReverseDeposit] (step 2). Next save: [RefundMoney] (step 1). Then FAILED.
 }
 ```
 
-Not persisted. Rebuilt on replay (each handler re-registers).
+Persisted with the saga as `["refundWithdrawal", "reverseDeposit"]` (§9.2, P7). The handler pops one entry per save (§13.3).
 
 ---
 

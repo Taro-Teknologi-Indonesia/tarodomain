@@ -86,10 +86,10 @@ Files: README.md, CHANGELOG.md
 [x] §26.4 (new): container entry points. One image with a role (api, worker or migrate), GET /health, and SQS FIFO as the wake-up bus with one message group per correlation ID
 Step S2.8 · P7, P8: a stored compensation stack
 Files: README.md, CHANGELOG.md
-[ ] §13.5 and §17.1: the stack is saved with the saga, as step names, oldest first; each name maps to its factory, which is called at compensation time. Remove "NOT persisted — runtime only" (P7)
-[ ] §9.2: SagaRecord carries the stack (P7). Decide whether it is its own column (then Step S3.1's 0002 adds it) or part of the stored state
-[ ] §13.5: compensateWhen pops one entry, dispatches its commands and saves the saga, then the next; once the stack is empty the saga is FAILED, in the same versioned save (P7)
-[ ] §2.2 and §13.1: a compensating command's ID is derived from the saga type, the saga ID, the entry's position in the stack, its step name and the command's index, not from the event being handled (P8)
+[x] §13.5 and §17.1: the stack is saved with the saga, as step names, oldest first; each name maps to its factory, which is called at compensation time. Remove "NOT persisted — runtime only" (P7)
+[x] §9.2: SagaRecord carries the stack (P7). Decided: its own column, sagas.compensations, which Step S3.1's 0002 adds
+[x] §13.5: compensateWhen pops one entry, dispatches its commands and saves the saga, then the next; once the stack is empty the saga is FAILED, in the same versioned save (P7)
+[x] §2.2 and §13.1: a compensating command's ID is derived from the saga type, the saga ID, the entry's position in the stack, its step name and the command's index, not from the event being handled (P8)
 Step S2.9 · P9: an early event is retried
 Files: README.md, CHANGELOG.md
 [ ] §13.3: the handler checks that an event follows the step the saga last saved. An event whose step comes after the next one, or a failure before the saga has saved the step before it, is early: a retryable error, left unacked, so the queue delivers it again (P9)
@@ -119,12 +119,13 @@ Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
 [ ] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
 [ ] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
+[ ] 0002 adds sagas.compensations (TEXT NOT NULL DEFAULT '[]'), the stored compensation stack of §9.2 (P7) (Schema)
 [ ] Check that 0001's events table has an INTEGER PRIMARY KEY AUTOINCREMENT key, the position of §24.3. If it doesn't, 0002 rebuilds events with one, numbering the existing rows in their current order (P4) (Schema)
 [ ] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
 Step S3.2 · SQLite and PostgreSQL schema
 Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
 [ ] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
-[ ] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result on PostgreSQL) (Schema)
+[ ] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result and compensations on PostgreSQL) (Schema)
 [ ] SQLite's events key is checked as D1's is. PostgreSQL's 0002 adds events.position (BIGINT, NULL until the Sequencer gives it, UNIQUE), a partial index on the rows WHERE position IS NULL, and the counters table with its event-position row; existing events get positions in their current order (P4) (Schema)
 Step S3.3 · Machine-readable schema and its check
 Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
