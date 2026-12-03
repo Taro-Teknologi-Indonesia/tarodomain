@@ -1,0 +1,7 @@
+SPESIFIKASI Spec
+KONSTANTA
+    MaxAttempts = 3
+    MaxInterfere = 2
+    Order = "save"
+    Reads = "committed"
+INVARIAN SagaCompletesWithC1

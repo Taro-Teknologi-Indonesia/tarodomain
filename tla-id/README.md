@@ -151,6 +151,7 @@ when the model's `X.cfgid` passes with the fix; it is *fixed* once its spec-text
 | P15 | A failed attempt leaves a saga's command committed: the strong command a saga dispatches begins and commits a unit of work of its own, so its events stay when the outer attempt rolls back | `NestedStrong` | `NestedStrong_bug_own` | `NothingFromFailedAttempt` | fixed (a nested command joins the active unit of work); spec text S2.13 |
 | P16 | A nested conflict drops the outer command's events: the nested pipeline's rollback discards the unit of work it shares with the outer command, it retries alone, and the outer commits the rest | `NestedStrong` | `NestedStrong_bug_retry` | `AllOrNothing` | fixed (a conflict inside an active unit of work goes to the outermost retry); spec text S2.13 |
 | P17 | A saga step runs zero times: the nested command's mark is written outside the unit of work (§11.1 step 3), so after a rollback the retried attempt skips the command as a repeat | `NestedStrong` | `NestedStrong_bug_mark` | `SagaStepRunsOnce` | fixed (the mark is in the unit of work); spec text S2.13 |
+| P18 | A strong-mode saga never reaches its next step: the saga handler dispatches before it saves (§13.3 steps 6 and 7), so the nested command's event reaches the saga before the save that would show it the step, and finds no saga (skipped, §13.3 step 4) or a step behind (early, P9). Saving first is not enough on D1, whose load reads only committed rows while the save waits in the batch | `StrongSaga` | `StrongSaga_bug_order`, `StrongSaga_bug_overlay` | `SagaCompletesWithC1` | fix modeled (inside a unit of work the handler saves first, and loads see the unit's own writes); spec text S2.14 |
 
 P6 (tenant ID) is a missing feature, not a counterexample, so it has no row.
 
@@ -192,6 +193,19 @@ What the `NestedStrong` model also shows:
 
 Of the models of Steps S1.6–S1.8, none ran clean: `Compensation` found P8–P10, `Timeout` found
 P11–P14, and `NestedStrong` found P15–P17. Each passes with its fixes, in `X.cfgid`.
+
+What the `StrongSaga` model also shows:
+
+- Each bug config reaches both failures. `Init` starts with no saga (E1 starts it) or with one an
+  earlier command started; TLC reports the shortest trace, the skipped event on a new saga, and the
+  early event (a saga a step behind) is reachable in both `_bug` configs too. `StrongSaga.cfgid`
+  reaches neither.
+- An early event inside a unit of work fails the command for good: `withRetry` retries only
+  conflicts (§11.5), and a retry would nest the same way. So in strong mode the fix has to stop the
+  event from being early; retrying it, as eventual mode does (P9), can't help.
+- With the fix, a conflict on a nested command's stream still reruns the whole attempt (P16), and the
+  rerun completes the saga. The model has no other writer to the saga row: P1's versioned save
+  covers that, in `SagaSave`.
 
 ## Toolchain pins
 

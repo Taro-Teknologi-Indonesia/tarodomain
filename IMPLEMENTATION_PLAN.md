@@ -49,11 +49,11 @@ Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/NestedStrong
 [x] A counterexample is recorded as in Step S1.6, and Findings says which of the S1.6–S1.8 models ran clean
 Step S1.9 · P18 model: a strong-mode saga's next step
 Files: tla-id/StrongSaga.tlaid, tla-id/StrongSaga.cfgid, tla-id/StrongSaga_bug_order.cfgid, tla-id/StrongSaga_bug_overlay.cfgid, tla-id/README.md
-[ ] A saga with two steps, in strong mode. Command C1's event E1 starts the saga, which dispatches step 1's command C2. C2 runs nested in C1's unit of work (P15), and its event E2 reaches the saga in the same call, while E1's handling is still in §13.3 step 6. E2's handling dispatches step 2's command C3 the same way, and C3's event E3 completes the saga
-[ ] StrongSaga_bug_order finds a counterexample: the handler dispatches before it saves (§13.3 steps 6 and 7), so E2 finds the saga not yet saved: no saga at all after the start, which step 4 skips, or a step behind after a later step, which is early (P9). Either way C1 never sees the saga complete (P18)
-[ ] StrongSaga_bug_overlay finds a counterexample: the handler saves first, but a load inside the unit of work reads only committed rows, as a D1 batch does when nothing keeps its pending rows; E2 misses the save the same way
-[ ] StrongSaga.cfgid passes: the handler saves first and loads see the unit's own writes. With no other writer, C1's attempt commits with the saga COMPLETED; with one, its conflict reruns the whole attempt (P16)
-[ ] Findings: a P18 row in tla-id/README.md
+[x] A saga with two steps, in strong mode. Command C1's event E1 starts the saga, which dispatches step 1's command C2. C2 runs nested in C1's unit of work (P15), and its event E2 reaches the saga in the same call, while E1's handling is still in §13.3 step 6. E2's handling dispatches step 2's command C3 the same way, and C3's event E3 completes the saga
+[x] StrongSaga_bug_order finds a counterexample: the handler dispatches before it saves (§13.3 steps 6 and 7), so E2 finds the saga not yet saved: no saga at all after the start, which step 4 skips, or a step behind after a later step, which is early (P9). Either way C1 never sees the saga complete (P18)
+[x] StrongSaga_bug_overlay finds a counterexample: the handler saves first, but a load inside the unit of work reads only committed rows, as a D1 batch does when nothing keeps its pending rows; E2 misses the save the same way
+[x] StrongSaga.cfgid passes: the handler saves first and loads see the unit's own writes. With no other writer, C1's attempt commits with the saga COMPLETED; with one, its conflict reruns the whole attempt (P16)
+[x] Findings: a P18 row in tla-id/README.md
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save
