@@ -177,11 +177,11 @@ Files: cases/replay/p1-lost-saga-update.md, cases/replay/p2-step-runs-twice.md, 
 [x] Each case's ID is in cases.json
 Step S4.3 · Conformance features
 Files: conformance/features/bank.feature, conformance/features/repeat.feature, conformance/features/tenant.feature, conformance/features/catch-up.feature
-[ ] Bank: open, deposit, transfer, a failed transfer that compensates, and the balance read model
-[ ] Repeat: the same x-command-id twice gives 200, duplicate and the first result (P5)
-[ ] Tenant: x-tenant-id reaches the saga's commands and the stored events (P6)
-[ ] Catch-up: events committed out of order all reach the read model (P4)
-[ ] Scenarios are tagged @strong or @eventual
+[x] Bank: open, deposit, transfer, a failed transfer that compensates, and the balance read model
+[x] Repeat: the same x-command-id twice gives 200, duplicate and the first result (P5)
+[x] Tenant: x-tenant-id reaches the saga's commands and the stored events (P6)
+[x] Catch-up: events committed out of order all reach the read model (P4)
+[x] Scenarios are tagged @strong or @eventual
 Step S4.4 · Conformance runner
 Files: conformance/package.json, conformance/cucumber.mjs, conformance/steps/http.steps.ts, conformance/README.md
 [ ] Cucumber.js; settings BASE_URL and MODE (strong or eventual), which pick the scenarios
