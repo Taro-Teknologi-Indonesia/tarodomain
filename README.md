@@ -267,10 +267,15 @@ Values are stored in lower case, so equality ignores case. An invalid UUID throw
 
 1. Append events to a stream (with optimistic concurrency check).
 2. Load events from a stream (by stream ID + from version).
-3. Load all events globally (by event ID cursor — chronological for UUIDv7).
+3. Load all events globally, in position order (after a cursor's event).
 4. Load by correlation ID (for tracing).
-5. Load stream after a specific event ID (for subscription cursors).
+5. Load stream after a specific event ID, in position order (for subscription cursors).
 6. Manage subscription cursors (create, read, advance, delete, list).
+
+**Position** (P4): every event in the store has a `position`, an integer that increases in the order the events' appends commit. Loaded events carry it. Global and catch-up reads (`loadAll`, `loadStreamAfterEvent`) order by position and read only events that have one. An event ID cannot order these reads: an event takes its UUIDv7 ID when it is raised (§2.1), and its append commits later, so two commands can take IDs in one order and commit in the other. A reader that had moved past the later ID would never read the event that committed after it. A position is given when the append commits, or after it, and never below a position a reader can already see, so an event that commits late still lands after the cursor.
+
+- **Within a stream** the version orders events too, and positions agree with it: version `n + 1` commits after version `n` (§7.3), so it has the higher position.
+- **How a store gives positions** is the provider's (§24.3): the order must be the commit order, not the order IDs or sequence values were taken.
 
 **Stream ID conventions:**
 
@@ -284,8 +289,8 @@ Values are stored in lower case, so equality ignores case. An invalid UUID throw
 interface EventStoreAdapter:
   appendToStream(streamId, events[], expectedVersion) → AppendResult
   loadStream(streamId, fromVersion?, maxCount?) → SerializedEvent[]
-  loadStreamAfterEvent(streamId, afterEventId?, maxCount?) → SerializedEvent[]
-  loadAll(fromEventId?, maxCount?) → SerializedEvent[]
+  loadStreamAfterEvent(streamId, afterEventId?, maxCount?) → SerializedEvent[]  // position > afterEventId's
+  loadAll(fromEventId?, maxCount?) → SerializedEvent[]  // position > fromEventId's, ordered by position
   loadByCorrelationId(correlationId) → SerializedEvent[]
   streamExists(streamId) → boolean
   getStreamVersion(streamId) → int
@@ -1025,7 +1030,9 @@ Subscription: { name, streamId?, lastSeen?, createdAt }
 - `streamId = null` → `$all` (global stream).
 - `streamId = "BankAccount-acc-001"` → per-aggregate stream.
 - `streamId = "BankAccount"` → category stream.
-- `lastSeen` = last processed event ID (UUIDv7, lexicographically sortable).
+- `lastSeen` = the last processed event's ID. The cursor stores an ID, but it does not compare IDs: catch-up resolves `lastSeen` to that event's position and reads the events with a higher position, in position order (§3.1, P4). `lastSeen = null` reads from the first position.
+- **Not by ID:** reading `event_id > lastSeen` strands an event whose ID is lower than `lastSeen` but whose append committed after the cursor moved past `lastSeen`. No later read returns it.
+- **At SQL level:** `SELECT ... FROM events WHERE position > (SELECT position FROM events WHERE event_id = ?) ORDER BY position LIMIT ?`.
 
 ### 18.2 SubscriptionManager
 
@@ -1035,7 +1042,7 @@ class SubscriptionManager:
   ensureAllSubscriptions() → string[]      // create missing in DB
   get(name) → Subscription | null
   list() → Subscription[]
-  advance(name, lastSeenEventId) → void   // idempotent (only forward)
+  advance(name, lastSeenEventId) → void   // idempotent (only forward, by position)
   delete(name) → void
   isCaughtUp(name) → boolean               // loadAll(lastSeen, 1) → 0 events
   areAllCaughtUp() → boolean
@@ -1292,14 +1299,25 @@ interface Provider:
 
 - `appendToStream`: `db.batch([INSERT events, INSERT stream_events, UPDATE stream_version WHERE version = expected])`.
 - `loadStream`: `SELECT ... JOIN stream_events JOIN streams WHERE stream_uuid = ? AND stream_version > ?`.
-- `loadAll`: `SELECT ... WHERE event_id > ? ORDER BY event_id` (UUIDv7 sortable).
+- `loadAll`: `SELECT ... WHERE position > ? ORDER BY position`, with the cursor's event ID resolved to its position (§18.1).
+- **Position** (P4): the `events` row's `INTEGER PRIMARY KEY AUTOINCREMENT` key. D1 has one writer: each batch runs and commits on its own, so a key is taken inside the batch that commits it, and key order is commit order.
+
+### 24.3.1 Positions on PostgreSQL
+
+PostgreSQL runs transactions side by side, and a sequence value is taken at insert, before the commit, so a `BIGSERIAL` key is not in commit order. Positions come from a **Sequencer** instead (P4):
+
+1. An append inserts its events with `position = NULL`. Catch-up does not read them yet.
+2. The Sequencer, in one transaction, takes the `event-position` row of the `counters` table with `SELECT ... FOR UPDATE`, reads the committed events with `position IS NULL` in the order they were inserted, gives them the next positions from that counter, stores the new counter value, and commits.
+3. The counter row's lock is held until the commit, so Sequencer transactions commit one at a time, in the order of the positions they give. A Sequencer only sees committed events, so every position is given after its event committed, and no reader sees position `p + 1` before `p`.
+
+One Sequencer runs at a time, under a lease. The lease saves work; correctness comes from the counter row's lock, so two Sequencers that overlap after a lease expires still give positions in commit order.
 - Subscriptions: CRUD on `subscriptions` table.
 
 ### 24.4 DynamoDbEventStoreAdapter
 
 - `appendToStream`: `TransactWriteItems` (max 25 items — 1 stream update + 2N event items).
 - `loadStream`: `Query(stream_events, PK=stream_uuid, SK>fromVersion)` + `BatchGetItem(events)`.
-- `loadAll`: `Query(events, GSI=all-events-index, PK="ALL", SK>lastSeen)`.
+- `loadAll`: `Query(events, GSI=all-events-index, PK="ALL", SK>lastSeen)`. Still ordered by event ID: DynamoDB has no global commit order, so this adapter keeps P4 (§3.1).
 - Conditional writes: `ConditionExpression: 'stream_version = :expected'`.
 - TTL: native DynamoDB TTL on `processed_events`, `processed_commands`, `dead_letters`.
 

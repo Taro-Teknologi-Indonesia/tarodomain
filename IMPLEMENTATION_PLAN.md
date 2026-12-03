@@ -66,8 +66,8 @@ Files: README.md, CHANGELOG.md
 [x] Remove the caveat that a crash between append and mark runs a command twice
 Step S2.4 · P4: positions in commit order
 Files: README.md, CHANGELOG.md
-[ ] §3.1 and §18.1: every event has a position in commit order; a cursor's event ID resolves to its position, and catch-up reads after it (P4)
-[ ] §24.3: on D1 the position is the AUTOINCREMENT key, since D1 has one writer. On PostgreSQL a Sequencer gives positions to committed events from the event-position counter (P4)
+[x] §3.1 and §18.1: every event has a position in commit order; a cursor's event ID resolves to its position, and catch-up reads after it (P4)
+[x] §24.3: on D1 the position is the AUTOINCREMENT key, since D1 has one writer. On PostgreSQL a Sequencer gives positions to committed events from the event-position counter (P4)
 Step S2.5 · P5: answering a repeat
 Files: README.md, CHANGELOG.md
 [ ] §14.1: the mark keeps the first result: the command ID, and each event's ID, type, stream ID and version (P5)
@@ -119,11 +119,13 @@ Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
 [ ] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
 [ ] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
+[ ] Check that 0001's events table has an INTEGER PRIMARY KEY AUTOINCREMENT key, the position of §24.3. If it doesn't, 0002 rebuilds events with one, numbering the existing rows in their current order (P4) (Schema)
 [ ] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
 Step S3.2 · SQLite and PostgreSQL schema
 Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
 [ ] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
 [ ] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result on PostgreSQL) (Schema)
+[ ] SQLite's events key is checked as D1's is. PostgreSQL's 0002 adds events.position (BIGINT, NULL until the Sequencer gives it, UNIQUE), a partial index on the rows WHERE position IS NULL, and the counters table with its event-position row; existing events get positions in their current order (P4) (Schema)
 Step S3.3 · Machine-readable schema and its check
 Files: schema/columns.json, schema/check.py, .github/workflows/schema.yml
 [ ] columns.json: each table's columns in order, with the type per dialect, nullability, default, the primary key, unique keys and indexes, plus the allowed extras (Serverpod's id) (Schema)
