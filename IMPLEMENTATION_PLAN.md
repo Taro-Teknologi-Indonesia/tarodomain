@@ -146,11 +146,11 @@ Files: README.md, CHANGELOG.md
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
-[ ] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
-[ ] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
-[ ] 0002 adds sagas.compensations (TEXT NOT NULL DEFAULT '[]'), the stored compensation stack of §9.2 (P7) (Schema)
-[ ] Check that 0001's events table has an INTEGER PRIMARY KEY AUTOINCREMENT key, the position of §24.3. If it doesn't, 0002 rebuilds events with one, numbering the existing rows in their current order (P4) (Schema)
-[ ] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
+[x] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
+[x] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
+[x] 0002 adds sagas.compensations (TEXT NOT NULL DEFAULT '[]'), the stored compensation stack of §9.2 (P7) (Schema)
+[x] Check that 0001's events table has an INTEGER PRIMARY KEY AUTOINCREMENT key, the position of §24.3. If it doesn't, 0002 rebuilds events with one, numbering the existing rows in their current order (P4) (Schema)
+[x] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
 Step S3.2 · SQLite and PostgreSQL schema
 Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
 [ ] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
