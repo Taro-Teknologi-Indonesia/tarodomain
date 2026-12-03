@@ -1,4 +1,4 @@
--- TaroDomain schema 0002, for spec v2.0.0 (§9.2, §14.1, §28.1, §24.3).
+-- TaroDomain schema 0002, for spec v2.0.0 (§9.2, §14.1, §24.3).
 -- Applies on top of 0001_init.sql. Adds columns only: no table is rebuilt
 -- and no existing row loses data. Every statement ends with a semicolon at
 -- the end of a line.
@@ -21,10 +21,3 @@ ALTER TABLE tarodomain_sagas ADD COLUMN compensations TEXT NOT NULL DEFAULT '[]'
 -- appended event's ID, type, stream ID and version. NULL on marks written
 -- before 0002, which have no stored result.
 ALTER TABLE tarodomain_processed_commands ADD COLUMN result TEXT;
-
--- Tenant (§28.1, P6). NULL is no tenant. An event carries its command's
--- tenant, a stream the tenant of its first event, a saga the tenant of the
--- event that started it.
-ALTER TABLE tarodomain_events ADD COLUMN tenant_id TEXT;
-ALTER TABLE tarodomain_streams ADD COLUMN tenant_id TEXT;
-ALTER TABLE tarodomain_sagas ADD COLUMN tenant_id TEXT;

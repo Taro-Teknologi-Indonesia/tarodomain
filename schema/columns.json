@@ -20,11 +20,11 @@
   ],
   "files": {
     "d1/0001_init.sql": "15c572040c82b905e7bdb29764dca051ff1af264b8a1440ad7e86bfeb2d0b67a",
-    "d1/0002_saga_version_result_tenant.sql": "a8bd923d5a16b20349048533b97c7178b4b0157b9570befc0add9e4335d0afcc",
+    "d1/0002_saga_version_result.sql": "4387accc915d7680ba269906d928c2b4f172ceed0a25e3382c01f5867a9131de",
     "sqlite/0001_init.sql": "232556019af27dd60d36d0ab7553b35dccc2a4f2bc4883b98b4e9fe6da5e8caa",
-    "sqlite/0002_saga_version_result_tenant.sql": "37d4ca3499e4830faaab7d0b775d7840d7531620426cdeb0c9da90d62119c780",
+    "sqlite/0002_saga_version_result.sql": "2c59d6f5c9e05c1038119ff9b973f006ef9ea81574090ab0b3fbf1dae71e2607",
     "postgres/0001_init.sql": "786d5cd605bdce8cbe3e8f3787c52eb319f498cf0f1dc1d30bc8d4250e77578c",
-    "postgres/0002_saga_version_result_tenant.sql": "f054861aa591b801852e7c0cd09d694a0edc0a894edee063f98b931517d98513"
+    "postgres/0002_saga_version_result.sql": "b8e8ed08b47e868d73a2248aa9d093a29cac63f1b7641dd4f279c0444c604bb4"
   },
   "tables": {
     "tarodomain_dead_letters": {
@@ -261,15 +261,6 @@
             "postgres": "timestamp with time zone"
           },
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": {
-            "d1": "TEXT",
-            "sqlite": "TEXT",
-            "postgres": "text"
-          },
-          "nullable": true
         }
       ],
       "primary_key": {
@@ -620,15 +611,6 @@
           },
           "nullable": false,
           "default": "'[]'"
-        },
-        {
-          "name": "tenant_id",
-          "type": {
-            "d1": "TEXT",
-            "sqlite": "TEXT",
-            "postgres": "text"
-          },
-          "nullable": true
         }
       ],
       "primary_key": [
@@ -751,15 +733,6 @@
             "postgres": "timestamp with time zone"
           },
           "nullable": false
-        },
-        {
-          "name": "tenant_id",
-          "type": {
-            "d1": "TEXT",
-            "sqlite": "TEXT",
-            "postgres": "text"
-          },
-          "nullable": true
         }
       ],
       "primary_key": [

@@ -1,6 +1,6 @@
 -- TaroDomain schema 0002 for PostgreSQL, for spec v2.0.0 (§9.2, §14.1,
--- §28.1, §24.4.1). Applies on top of 0001_init.sql. The same change as
--- d1/0002_saga_version_result_tenant.sql in PostgreSQL types, plus the
+-- §24.4.1). Applies on top of 0001_init.sql. The same change as
+-- d1/0002_saga_version_result.sql in PostgreSQL types, plus the
 -- counter row. Every statement ends with a semicolon at the end of a line.
 
 -- Event positions (§24.4.1, P4): 0001 already has them. `seq` (BIGSERIAL)
@@ -24,8 +24,3 @@ ALTER TABLE tarodomain_sagas ADD COLUMN compensations JSONB NOT NULL DEFAULT '[]
 
 -- 9. The first run's result (§14.1, P5). NULL on marks written before 0002.
 ALTER TABLE tarodomain_processed_commands ADD COLUMN result JSONB;
-
--- Tenant (§28.1, P6). An opaque string, NULL for no tenant.
-ALTER TABLE tarodomain_events ADD COLUMN tenant_id TEXT;
-ALTER TABLE tarodomain_streams ADD COLUMN tenant_id TEXT;
-ALTER TABLE tarodomain_sagas ADD COLUMN tenant_id TEXT;

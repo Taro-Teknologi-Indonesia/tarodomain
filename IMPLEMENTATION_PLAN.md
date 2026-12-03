@@ -151,14 +151,14 @@ Files: README.md, CHANGELOG.md
 [x] CHANGELOG: the tenant leaves the Breaking list and the S2.6 line goes. README's version line is back to 2.0.0, and v2.0.1's cek.sh fix joins v2.0.0, since both tags are taken back (Step S4.7)
 Phase S3 · Schema files
 Step S3.1 · D1 schema
-Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
+Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result.sql
 [x] 0001_init.sql is Rust's crates/tarodomain-cloudflare/migrations/0001_init.sql, byte for byte (Schema)
-[x] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1), processed_commands.result (TEXT), and tenant_id (TEXT) on events, streams and sagas (Schema)
+[x] 0002 adds sagas.version (INTEGER NOT NULL DEFAULT 1) and processed_commands.result (TEXT) (Schema)
 [x] 0002 adds sagas.compensations (TEXT NOT NULL DEFAULT '[]'), the stored compensation stack of §9.2 (P7) (Schema)
 [x] Check that 0001's events table has an INTEGER PRIMARY KEY AUTOINCREMENT key, the position of §24.3. If it doesn't, 0002 rebuilds events with one, numbering the existing rows in their current order (P4) (Schema)
 [x] README: file naming, a released file never changes (only new files are added), and which ports copy which directory
 Step S3.2 · SQLite and PostgreSQL schema
-Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result_tenant.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result_tenant.sql
+Files: schema/sqlite/0001_init.sql, schema/sqlite/0002_saga_version_result.sql, schema/postgres/0001_init.sql, schema/postgres/0002_saga_version_result.sql
 [x] The 0001 files are Rust's crates/tarodomain-sqlx/migrations/{sqlite,postgres}/0001_init.sql (Schema)
 [x] The 0002 files add the same columns as D1's, in each dialect's types (JSONB for result and compensations on PostgreSQL) (Schema)
 [x] SQLite's events key is checked as D1's is. Found: Rust's SQLite and PostgreSQL 0001 already have events.position (NULL until the Sequencer gives it, UNIQUE), seq as the insert-order key, a partial index on the rows WHERE position IS NULL, and the counters table. 0002 adds the event-position row, starting after the highest position; events still NULL get positions from the Sequencer in insert order (P4) (Schema)
@@ -171,6 +171,11 @@ Step S3.4 · §27 rewritten
 Files: README.md, CHANGELOG.md
 [x] §27.1: the eleven tables with columns, keys and indexes, pointing at schema/. stream_events is gone; counters, locks and schema_migrations are defined (Schema)
 [x] §27.2: the types per dialect: D1 and SQLite, PostgreSQL, Serverpod (Schema)
+Step S3.5 · P6 dropped from the schema
+Files: schema/d1/0002_saga_version_result.sql, schema/sqlite/0002_saga_version_result.sql, schema/postgres/0002_saga_version_result.sql, schema/columns.json, schema/README.md
+[x] 0002_saga_version_result_tenant.sql becomes 0002_saga_version_result.sql in every directory, without the tenant_id columns (P6) (Schema)
+[x] columns.json: no tenant_id, and the renamed files' hashes. The released-file rule doesn't block this: the tags that held the old files are taken back (Step S4.7), and nothing had applied them
+[x] python3 schema/check.py --require postgres passes on D1, SQLite and PostgreSQL 16
 Phase S4 · Shared tests and release
 Step S4.1 · Case list
 Files: cases/README.md, cases/cases.json

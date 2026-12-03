@@ -15,7 +15,7 @@ The SQL every TaroDomain store runs on, one directory per database dialect. The 
 | File | Change |
 |---|---|
 | `0001_init.sql` | The schema as of spec v1.0.0. Copied byte for byte from tarodomain-rust. |
-| `0002_saga_version_result_tenant.sql` | For spec v2.0.0: `sagas.version` (P1), `sagas.compensations` (P7), `processed_commands.result` (P5), and `tenant_id` on events, streams and sagas (P6). On SQLite and PostgreSQL also the `event-position` counter row the Sequencer locks (P4). |
+| `0002_saga_version_result.sql` | For spec v2.0.0: `sagas.version` (P1), `sagas.compensations` (P7) and `processed_commands.result` (P5). On SQLite and PostgreSQL also the `event-position` counter row the Sequencer locks (P4). |
 
 Each file's statements end with a semicolon at the end of a line, so a port can split a file into statements without parsing SQL.
 
