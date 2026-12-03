@@ -38,9 +38,9 @@ Files: tla-id/Compensation.tlaid, tla-id/Compensation.cfgid, tla-id/Compensation
 [x] A counterexample here takes the next ID (P8, P9 …): a _bug config that reproduces it, a row in Findings, and the same row in the Problems to fix table on this doc's main tab
 [x] Each new ID also gets a spec-text step in Phase S2 and a box in each port's plan, as P1–P6 have
 Step S1.7 · P7 model: timeouts (#4)
-Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/README.md
-[ ] Model the timeout scheduler racing a late event for the same saga, and two scheduler runs overlapping after a lease expires
-[ ] Check: a saga is compensated or failed once, never both, and a late event after the timeout doesn't restart it (P7)
+Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/Timeout_bug_fail.cfgid, tla-id/Timeout_bug_claim.cfgid, tla-id/Timeout_bug_late.cfgid, tla-id/Timeout_bug_after.cfgid, tla-id/README.md
+[x] Model the timeout scheduler racing a late event for the same saga, and two scheduler runs overlapping after a lease expires
+[x] Check: a saga is compensated or failed once, never both, and a late event after the timeout doesn't restart it (P7)
 [ ] A counterexample is recorded as in Step S1.6: a _bug config, a Findings row, a Problems to fix row, a Phase S2 step and boxes in the port plans
 Step S1.8 · P7 model: nested strong-mode commands (#6)
 Files: tla-id/NestedStrong.tlaid, tla-id/NestedStrong.cfgid, tla-id/README.md
@@ -98,6 +98,16 @@ Step S2.10 · P10: saga save and mark in one write
 Files: README.md, CHANGELOG.md
 [ ] §13.3 and §14.2: the save that finishes an event and its processed_events mark are one write (a transaction, or one D1 batch), using the unit of work of Step S2.3. The mark's key rejects the write when another run has already marked the event, and the run acks it as a repeat (P10)
 [ ] Steps 7–9 of §13.3 become one step; complete and fail are part of that write
+Step S2.11 · P11, P12: the timeout claims the saga
+Files: README.md, CHANGELOG.md
+[ ] §19.1: when handling the SagaTimeout throws, the scheduler logs the error and leaves the saga as it is. Remove step 3, "If timeout handler throws → mark saga as FAILED". A saga that ended or moved on after the query is no longer timed out, and one that is still timed out is found by the next run (P11)
+[ ] §19.1: the no-handler path, sagaStore.fail, is a versioned write with the version the query read, so it cannot fail a saga that completed after the query (P11)
+[ ] §19.1 and §13.3: compensateWhenSagaTimeout first saves the saga COMPENSATING, a versioned write that dispatches nothing, and only then pops the stack. A conflict there means the saga moved on, and the scheduler drops it (P12)
+[ ] §19.1: the lease saves work and doesn't make the saga correct; two runs overlapping after it expires are safe with the versioned save
+Step S2.12 · P13, P14: a late event after the timeout
+Files: README.md, CHANGELOG.md
+[ ] §13.2: COMPENSATING + continueWhen registers the step's compensation and dispatches none of the handler's forward commands; COMPENSATING + completedWhen does not complete the saga. The step is compensated with the rest of the stack (P13)
+[ ] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a saga that FAILED dispatches that step's compensation, and nothing else; the saga stays FAILED. The event is not an error (P14)
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
