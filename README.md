@@ -477,7 +477,7 @@ Both IDs must be UUIDs (`INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`).
 - The default is one process-wide stack of scopes. It is correct for sequential processing, as on a Cloudflare Worker. Concurrent requests in one process see each other's values while they overlap.
 - Runtimes with async-local storage (Node's `AsyncLocalStorage`, Workers with `nodejs_compat`) should install it, so concurrent requests never share a context.
 
-Providers whose `UnitOfWork` defers writes keep the active unit of work in the same storage (§11.4), so two concurrent requests never share a transaction.
+Providers whose `UnitOfWork` defers writes keep the active unit of work in the same storage (§11.4), so two concurrent requests never share a transaction. A nested scope inherits the active unit of work rather than replacing it: like the other values, it starts as the enclosing scope's, so a nested dispatch, which runs in a scope of its own, finds the outer command's unit of work active and joins it (§11.1, P15).
 
 ---
 
@@ -685,15 +685,22 @@ Separate worker that consumes from the queue:
 
 1. `ConcurrencyChecker.withRetry()` — retry on `OptimisticConcurrencyError`.
 2. Inside retry:
-   1. `UnitOfWork.begin()` — start transaction.
-   2. `ExecutionContext.set({ correlationId, causationId, tenantId })`.
-   3. `handler.handle(command)` — load aggregate, execute, save.
+   1. Idempotency check: `commandIdempotency.exists(commandId)`; a processed command is a repeat (§14.1), and nothing below runs.
+   2. `UnitOfWork.begin()` — start transaction.
+   3. `ExecutionContext.set({ correlationId, causationId, tenantId })`.
+   4. `handler.handle(command)` — load aggregate, execute, save.
       - `repo.save()` → `eventStore.appendToStream()` (collected by `TransactionalDB`).
       - `eventBus.publishAll()` (`InMemoryEventBus` — synchronous, collected by `TransactionalDB`).
-   4. `ExecutionContext.clear()`.
-   5. `UnitOfWork.commit()` — all writes atomic.
-   6. On failure: `UnitOfWork.rollback()` — discard all writes.
-3. Idempotency: check before, mark after.
+   5. `ExecutionContext.clear()`.
+   6. Mark: the `processed_commands` row for the command, collected by the unit of work (§14.1, P17).
+   7. `UnitOfWork.commit()` — all writes atomic.
+   8. On failure: `UnitOfWork.rollback()` — discard all writes.
+
+**A nested command** (P15): a command dispatched while a unit of work is active, such as a command a saga dispatches from inside a strong command's `publishAll`, joins that unit of work, whichever pipeline it is routed to. Its pipeline runs its steps without the begin, the commit and the rollback (here steps 2.1 and 2.3–2.6). Its events, its mark and everything its own `publishAll` writes commit with the outer command's writes, or not at all. A nested pipeline that began a unit of work of its own would commit its command before the outer one, and a rolled-back outer attempt would leave the nested command's events in the store.
+
+**No retry in place** (P16): inside an active unit of work nothing is retried in place. A conflict in a nested command, or in a saga's versioned save (§13.3), is thrown up to the outermost `withRetry`, the one that began the unit of work, which rolls the whole attempt back and runs it again from step 2.1. A nested pipeline that rolled back and retried alone would discard the writes it shares with the outer command, and the outer command would then commit the rest.
+
+**The mark is in the unit of work** (P17): a nested command's mark is written in the unit of work its events are in, so a rolled-back attempt leaves no mark, and the retried attempt runs the command again under the same derived ID (§2.2). A mark written outside it would stay after the rollback, and the retried attempt would skip the command as a repeat: the saga step would run zero times. The outermost command's mark is written the same way.
 
 ### 11.2 EventualConsistencyPipeline
 
@@ -744,7 +751,8 @@ Projections/sagas registered on `strongEventBus` only — the queue consumer wor
 
 Part of the Persistence layer (§1.2): the transaction boundary over the stores. A provider offers a unit of work in both modes, and both pipelines begin, commit and roll it back:
 
-- **Strong** (§11.1): everything the command writes, its events and the projections and sagas the in-memory bus runs.
+- **Strong** (§11.1): everything the command writes, its events and the projections and sagas the in-memory bus runs, and every command they dispatch.
+- **Nested** (P15): `begin()` while a unit of work is active is not a new unit of work. The pipeline that finds one active joins it and leaves `commit()` and `rollback()` to the pipeline that began it. Only the outermost pipeline begins, commits and rolls back.
 - **Eventual** (§11.2): the append and the `processed_commands` mark only (P3). Nothing else joins it, and the queue bus holds its events until the commit.
 
 ```
@@ -768,6 +776,8 @@ class ConcurrencyChecker:
 ```
 
 Default: 3 retries, 10ms → 20ms → 40ms backoff, ±10% jitter.
+
+**Inside an active unit of work** (P16), `withRetry` runs `operation` once and rethrows a conflict unchanged: it retries only when it is outside every unit of work, or began the active one. The outermost `withRetry` rolls the whole attempt back and runs it again. This holds for the pipelines' `withRetry` (§11.1, §11.2) and the saga handler's (§13.3).
 
 ---
 
@@ -916,7 +926,7 @@ Wraps `ProcessManager` as `EventHandler`:
 
 **Compensating** (P7): when step 5 runs a `compensateWhen` handler, steps 6 and 7 repeat once per stack entry. Pop the top entry, call its factory and dispatch its commands, then save the saga with that entry gone (versioned, with the version of the last save). Then the next entry. Only the last save, which leaves the stack empty and the saga `FAILED`, finishes the event, so only it carries the mark; the saves before it are versioned saves alone. A crash between two saves leaves the stack as last saved: the redelivered event pops the same entry again, and its commands have the IDs they had (§2.2, P8), so they are duplicates. A saga with an empty stack when compensation starts goes straight to `FAILED`.
 
-**On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–7 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again.
+**On a conflict** (P1): the save in step 7 throws `OptimisticConcurrencyError` when another run saved the saga after step 2. The handler then reloads the saga and handles the event again: it runs steps 2–7 inside `ConcurrencyChecker.withRetry` (§16.2), so each attempt starts from the saga as now stored, with that run's change included. The new attempt dispatches its commands again in step 6. A command a saga creates has an ID derived from the saga and the event (§2.2), so a resent command has the ID of the one sent before and the command pipeline drops it as a duplicate (§14.1). When the retries run out the error goes up, the event is not acked, and the queue delivers it again. Inside an active unit of work (a saga run by a strong command's `publishAll`) the handler does not reload in place: the conflict goes up to the outermost `withRetry`, which runs the whole attempt again (§11.5, P16).
 
 ### 13.4 Saga Correlation
 
@@ -978,7 +988,7 @@ CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, event
 
 **TTL:** 7-day retention (D1: scheduled cleanup. DynamoDB: native TTL). After it a repeated command ID is not recognised and runs again.
 
-**Pipeline integration:** Check before dispatch, and re-check on each retry. In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). Inside that write the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing appended, and the run treats the command as a repeat.
+**Pipeline integration:** Check before dispatch, and re-check on each retry. In both modes the mark is written inside the unit of work, so a nested command's mark commits or rolls back with the outer command's writes (§11.1, P17). In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). Inside that write the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing appended, and the run treats the command as a repeat.
 
 - **At SQL level:** `INSERT INTO processed_commands (command_id, ...) VALUES (?, ...)` is one statement of the batch or transaction that appends the events; a primary-key violation on it is the repeat.
 

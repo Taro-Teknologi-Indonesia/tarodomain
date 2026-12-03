@@ -110,10 +110,10 @@ Files: README.md, CHANGELOG.md
 [x] §13.1 step 1 and §13.2: a continueWhen or completedWhen event for a FAILED saga dispatches that step's compensation and nothing else, and the saga stays FAILED. The event is not an error (P14)
 Step S2.13 · P15–P17: a nested strong command joins the unit of work
 Files: README.md, CHANGELOG.md
-[ ] §11.1 and §11.4: a command dispatched while a unit of work is active (a saga's command in strong mode) joins it: its pipeline doesn't begin, commit or roll back, and its writes commit with the outer command's or not at all (P15)
-[ ] §11.1 and §11.5: inside an active unit of work nothing is retried in place. A conflict, in a nested command or in a saga's versioned save, goes up to the outermost withRetry, which rolls the whole attempt back and runs it again (P16)
-[ ] §11.1 step 3 and §14.1: a nested command's processed_commands mark is written in the unit of work its events are in, so a rolled-back attempt leaves no mark (P17)
-[ ] §5.5: a nested scope inherits the active unit of work rather than replacing it; say so beside the context storage rule
+[x] §11.1 and §11.4: a command dispatched while a unit of work is active (a saga's command in strong mode) joins it: its pipeline doesn't begin, commit or roll back, and its writes commit with the outer command's or not at all (P15)
+[x] §11.1 and §11.5: inside an active unit of work nothing is retried in place. A conflict, in a nested command or in a saga's versioned save, goes up to the outermost withRetry, which rolls the whole attempt back and runs it again (P16)
+[x] §11.1 step 3 and §14.1: a nested command's processed_commands mark is written in the unit of work its events are in, so a rolled-back attempt leaves no mark (P17)
+[x] §5.5: a nested scope inherits the active unit of work rather than replacing it; say so beside the context storage rule
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql
