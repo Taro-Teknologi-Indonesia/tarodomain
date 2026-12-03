@@ -140,9 +140,9 @@ Files: README.md, CHANGELOG.md
 [x] §13.2 Undone: the IDs are derived for a late step (§2.2), no longer "at position 0"
 Step S2.17 · v2.0.0: declared steps checked, breaking changes listed
 Files: README.md, CHANGELOG.md
-[ ] §13.1 and §25: building the app fails with a configuration error, SAGA_STEPS_UNDECLARED, when a saga type has no steps, or when an event that one of its continueWhen, compensateWhen or completedWhen handlers takes has no step in stepOf. The starting event and SagaTimeout need none. §22.2 lists the code (P9)
-[ ] CHANGELOG: "Unreleased (v1.1.0)" becomes "Unreleased (v2.0.0)", with a Breaking section first: saga types declare steps and stepOf (P9); the saga store's save is versioned and carries the compensation stack, so SagaRecord and SagaSaveInput change (P1, P7); schema 0002 (Schema); a repeated command answers 200 duplicate, not 409 (P5); a nested strong command joins the unit of work (P15)
-[ ] README: the version line, and "v1.1" in Appendix A's note, become v2.0; Step S4.5 releases v2.0.0
+[x] §13.1 and §25: building the app fails with a configuration error, SAGA_STEPS_UNDECLARED, when a saga type has no steps, or when an event that one of its continueWhen, compensateWhen or completedWhen handlers takes has no step in stepOf. The starting event and SagaTimeout need none. §22.2 lists the code (P9)
+[x] CHANGELOG: "Unreleased (v1.1.0)" becomes "Unreleased (v2.0.0)", with a Breaking section first: saga types declare steps and stepOf (P9); the saga store's save is versioned and carries the compensation stack, so SagaRecord and SagaSaveInput change (P1, P7); schema 0002 (Schema); a repeated command answers 200 duplicate, not 409 (P5); a nested strong command joins the unit of work (P15)
+[x] README: the version line, and "v1.1" in Appendix A's note, become v2.0; Step S4.5 releases v2.0.0
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result_tenant.sql

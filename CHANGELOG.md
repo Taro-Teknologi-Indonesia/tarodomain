@@ -2,7 +2,18 @@
 
 Changes to the TaroDomain specification. Each entry names the README sections it changes and, in brackets, the problem it fixes from the plan's Problems to fix table (P1, P2 …).
 
-## Unreleased (v1.1.0)
+## Unreleased (v2.0.0)
+
+### Breaking
+
+- **Saga types declare `steps` and `stepOf`** (§13.1): their forward steps in order, and the step each `continueWhen`, `compensateWhen` and `completedWhen` event reports on. Building the app fails with `SAGA_STEPS_UNDECLARED` without them (P9).
+- **The saga store changes** (§9.1, §9.2): `save` is versioned and takes `expectedVersion`; `SagaRecord` and `SagaSaveInput` gain `version` and `compensations`, the stored compensation stack, and `SagaSaveInput` `tenantId`. Compensations are declared per step name, and `getCompensationCommands` is gone (P1, P7).
+- **Schema `0002`** adds columns every store must have: `sagas.version`, `sagas.compensations`, `processed_commands.result` and `tenant_id` on events, streams and sagas, plus positions for events (Schema, P4).
+- **A repeated command is answered `200` with `"status": "duplicate"`** and the first run's result, not `409` (§26.1, P5). `COMMAND_ALREADY_PROCESSED` is no longer retryable and never an HTTP answer.
+- **A nested strong command joins the unit of work** (§11.1, §11.4): it no longer begins, commits or retries on its own (P15, P16).
+- **DynamoDB and Lambda are not maintained** (Appendix A).
+
+### Changes
 
 - §9.1, §9.2, §13.3: the saga save is versioned. `save` takes `expectedVersion` (0 for a new saga), and a different stored version throws a retryable `OPTIMISTIC_CONCURRENCY` with `sagaType`, `sagaId` and both versions; `complete` and `fail` bump the version. `SagaRecord` gains `version`. On a conflict the saga handler reloads the saga and handles the event again; derived command IDs make the resent commands duplicates. Replaces the last-writer-wins upsert, which lost a concurrent transition (P1)
 - §2.2, §13.1: a command a saga creates gets a UUIDv7 derived from `"<sagaType>/<eventId>"`, its index and the event's `occurredAt`, so handling an event again makes the same IDs and the resent commands are duplicates. A saga handler must be deterministic for a given event and state. Replaces a fresh UUIDv7 per dispatch, which ran a saga step twice after a crash or a save conflict (P2)
@@ -20,3 +31,4 @@ Changes to the TaroDomain specification. Each entry names the README sections it
 - §11.4, §13.3: inside an active unit of work the saga handler saves first (the save and the mark of step 7), then dispatches; compensation saves each pop before dispatching its entry. A read inside a unit of work sees the unit's own writes; on D1 the unit of work keeps the saga rows it holds and `sagaStore.load` reads them first. An event early inside a unit of work fails the command, unretried. Replaces dispatch-then-save in strong mode, where a nested command's event reached the saga before its save and was skipped or early, so the saga never completed (P18)
 - §10.5, §13.1, §13.3, §18.3, §21.2: a saga type has `earlyEventWindow`, default 15 minutes. An early event is retried only while `now − occurredAt` is under it; after that the handler dead-letters it with `SAGA_EVENT_EARLY` and acks it, unmarked, and catch-up moves past it. A replay of the dead letter (`replay`, new) handles it once the step before it is saved, or as a late step after the saga's timeout. The window and the queue's retry limit and delay must agree. Replaces retrying an early event forever, which held up catch-up for good when the step before it was never saved (P19)
 - §2.2, §13.2: a command that undoes a late step on a `FAILED` saga gets a third ID derivation, `"<sagaType>/<sagaId>/late/<stepName>/<index>"` with the saga's `startedAt`, with a test vector. Replaces deriving it as a stack entry at position 0, which relied on every port counting positions from 1 (P14)
+- §13.1, §22.2, §25.1, §29.1: building the app fails with `SAGA_STEPS_UNDECLARED` when a saga type has no `steps`, or an event one of its `continueWhen`, `compensateWhen` or `completedWhen` handlers takes has no step in `stepOf`. The version line and Appendix A say v2.0 (P9)

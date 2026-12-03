@@ -6,7 +6,7 @@
 
 **TaroDomain Framework — Complete Design Specification**
 
-Version 1.0 | Language & Platform Agnostic
+Version 2.0 (unreleased) | Language & Platform Agnostic
 
 ## Table of Contents
 
@@ -864,6 +864,7 @@ interface ProcessedEventStore:
 - `currentStep: string | null` — the last step whose outcome the saga saved: the name of a step in `steps`, or null before the first (P9).
 - `steps: string[]` — declared once per saga type: its forward steps, in order.
 - `stepOf: Map<eventName, stepName>` — declared once per saga type: for each event that reports a step's outcome (its success, handled by `continueWhen` or `completedWhen`, or its failure, handled by `compensateWhen`), the step it reports on. The starting event and `SagaTimeout` report on no step.
+- **Declared steps are checked** (P9): building the app (§25.1, §29.1) fails with a configuration error, code `SAGA_STEPS_UNDECLARED`, when a saga type declares no `steps`, when an event that one of its `continueWhen`, `compensateWhen` or `completedWhen` handlers takes has no step in `stepOf`, or when `stepOf` names a step that is not in `steps`. The error names the saga type and each event at fault. The starting event and `SagaTimeout` need no step. Without the check, an undeclared event would never be early, and P9 would come back unnoticed.
 - `earlyEventWindow: Duration` — declared once per saga type, beside `steps` and `stepOf`; default 15 minutes. How long an early event is retried before it is dead-lettered (§13.3, P19).
 - `failureReason: string | null` — set when `FAILED`.
 - `compensations: CompensationStack` — LIFO stack of step names, saved with the saga (§13.5, P7).
@@ -1330,8 +1331,8 @@ Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter.
 **Infrastructure (18 codes):**
 `EVENT_STORE_ERROR`, `EVENT_APPEND_FAILED`, `EVENT_LOAD_FAILED`, `STREAM_NOT_FOUND`, `SNAPSHOT_STORE_ERROR`, `SNAPSHOT_LOAD_FAILED`, `SNAPSHOT_SAVE_FAILED`, `EVENT_BUS_ERROR`, `EVENT_PUBLISH_FAILED`, `EVENT_HANDLER_FAILED`, `SAGA_STORE_ERROR`, `PROJECTION_ERROR`, `PROJECTION_HANDLER_FAILED`, `PROJECTION_IDEMPOTENCY_VIOLATION`, `QUEUE_ERROR`, `SERIALIZATION_ERROR`, `OPERATION_TIMEOUT`, `DEAD_LETTER`.
 
-**Configuration (11 codes):**
-`MISSING_EVENT_HANDLER`, `UNKNOWN_EVENT_TYPE`, `DUPLICATE_EVENT_REGISTRATION`, `EVENT_VERSION_MISMATCH`, `COMMAND_HANDLER_NOT_REGISTERED`, `INVALID_CONFIGURATION`, `MISSING_DEPENDENCY`, `AGGREGATE_NOT_REGISTERED`, `PROJECTION_NOT_REGISTERED`, `SAGA_NOT_REGISTERED`, `CIRCULAR_DEPENDENCY`.
+**Configuration (12 codes):**
+`SAGA_STEPS_UNDECLARED`, `MISSING_EVENT_HANDLER`, `UNKNOWN_EVENT_TYPE`, `DUPLICATE_EVENT_REGISTRATION`, `EVENT_VERSION_MISMATCH`, `COMMAND_HANDLER_NOT_REGISTERED`, `INVALID_CONFIGURATION`, `MISSING_DEPENDENCY`, `AGGREGATE_NOT_REGISTERED`, `PROJECTION_NOT_REGISTERED`, `SAGA_NOT_REGISTERED`, `CIRCULAR_DEPENDENCY`.
 
 ### 22.3 FrameworkError Base
 
@@ -1491,7 +1492,7 @@ TaroDomain.builder()
   .command(TransferMoney, (c, consistency) =>     // factory pattern
     new TransferMoneyHandler(c.resolve(...), ...))
   .projection(c => new BalanceProjection(...))     // factory receives container
-  .saga(TransferSaga)
+  .saga(TransferSaga)                              // must declare steps and stepOf (§13.1), or build() fails
   .events({ AccountOpened: { version: '1.0.0' } })
   .validation({ projectionMode: 'strict' })        // runtime validation
   .skipValidation()                                 // or disableValidation()
@@ -1653,6 +1654,7 @@ CorrelationTrace.formatTree(tree) → string  // human-readable
 - No duplicate aggregate/command/saga/projection registrations.
 - State-mode aggregates have `stateRepositoryFactory`.
 - Sagas have at least one `startsWhen` handler.
+- Sagas declare `steps`, and every event a `continueWhen`, `compensateWhen` or `completedWhen` handler takes has a step in `stepOf` (§13.1). A saga type that breaks this fails the build with `SAGA_STEPS_UNDECLARED`, not a warning (P9).
 - Projections have at least one `on[EventName]` handler.
 - All referenced event types are registered in `EventRegistry`.
 
@@ -1719,7 +1721,7 @@ Pure TypeScript types (no runtime):
 
 ## Appendix A. DynamoDB and Lambda (not maintained)
 
-**Not maintained.** These sections describe the `AwsProvider` (DynamoDB, `SqsEventBus`) and the Lambda entry point as they were before v1.1. They are kept for reference only: no port is required to offer them, the conformance features don't run against them, and the v1.1 fixes are not specified for them.
+**Not maintained.** These sections describe the `AwsProvider` (DynamoDB, `SqsEventBus`) and the Lambda entry point as they were before v2.0. They are kept for reference only: no port is required to offer them, the conformance features don't run against them, and the v2.0 fixes are not specified for them.
 
 - **P4 has no clean fix here.** DynamoDB has no global commit order: no key, counter or stream gives each committed event a position that a reader can trust not to be passed by a later commit. `loadAll` stays ordered by event ID, and an event can still be stranded behind a cursor.
 - **P3:** `createUnitOfWork()` returns null, so the append and the repeat mark are two writes.
