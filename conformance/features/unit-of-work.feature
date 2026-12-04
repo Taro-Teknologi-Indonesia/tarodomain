@@ -40,6 +40,19 @@ Feature: Unit of work
       | collects writes and returns 42      | the writes are committed and execute returns 42         |
       | collects writes and throws an error | the writes are discarded and execute rethrows the error |
 
+  @unit-of-work.execute-joins
+  Scenario Outline: execute inside an active unit of work joins it
+    Given a unit of work is active, begun by its owner
+    When execute is called with work that <work>
+    Then no new unit of work is begun, and the work runs in the active one
+    And execute neither commits nor rolls back: <after>
+    And isActive is still true afterwards
+
+    Examples:
+      | work                                | after                                                                                  |
+      | collects writes and returns 42      | execute returns 42, and its writes are committed when the owner calls commit           |
+      | collects writes and throws an error | execute rethrows the error, and its writes are discarded when the owner calls rollback |
+
   @unit-of-work.nested-begin-joins
   Scenario Outline: A nested begin joins the active unit of work
     Given a unit of work is active

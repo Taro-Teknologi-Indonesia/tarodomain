@@ -22,6 +22,15 @@ Feature: Command idempotency
     When markProcessed is called again for the command ID with another result
     Then getResult still returns the first result
 
+  @command-idempotency.legacy-mark-duplicate
+  Scenario: A repeat of a mark written before revision 2 answers duplicate with no events
+    Given a processed_commands mark for command C written before revision 2, with no result
+    When getResult(C) is called
+    Then it returns null
+    When a command with ID C is dispatched again
+    Then the handler does not run
+    And the CommandDispatchResult has status "duplicate" and events []
+
   @command-idempotency.delete-old
   Scenario: deleteOld removes marks older than the given time
     Given 2 marks processed before a time and 1 after it
@@ -36,6 +45,7 @@ Feature: Command idempotency
     When the marks are read
     Then getProcessedAt(C1) returns 2026-12-04T09:30:00.000Z
     And getProcessedAt of a command ID that has no mark returns null
+    And getResult of a command ID that has no mark returns null
     And count() returns 3 and count("OpenAccountHandler") returns 2
     And list("OpenAccountHandler") returns the marks of C1 and C2 only
 
