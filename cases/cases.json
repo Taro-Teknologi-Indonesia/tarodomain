@@ -1182,16 +1182,77 @@
       "summary": "An error that isn't a FrameworkError counts as infrastructure and is retried."
     },
     {
-      "id": "schema.matches-columns-json",
+      "id": "schema.matches-model",
       "kind": "contract",
       "sections": [
         "§27.1",
+        "§27.2",
+        "§27.3"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "The adapter's migrations, applied to an empty database, give the tables of schema/model.json under the adapter's position model, through its own map from kind to type: the same tables, columns in order, types, nullability, defaults, primary keys, unique keys and indexes."
+    },
+    {
+      "id": "schema.records-revision",
+      "kind": "contract",
+      "sections": [
+        "§27.4"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "After the adapter's migrations, tarodomain_schema_revision has one row for each revision of model.json, and a database's revision is the highest one."
+    },
+    {
+      "id": "schema.fills-older-rows",
+      "kind": "contract",
+      "sections": [
+        "§27.4",
+        "§8.2",
+        "§9.2",
+        "§14.1"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "Rows written at an earlier revision read back after the later ones as model.json's fills say: a saga gets version 1 and an empty stack, a command mark a null result, the sequenced event-position counter the highest position, and every snapshot is kept under revision 4's key."
+    },
+    {
+      "id": "schema.refuses-unknown-revision",
+      "kind": "contract",
+      "sections": [
+        "§27.4",
+        "§22.2"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "Joining a database whose tarodomain_schema_revision holds a revision newer than the adapter knows stops it with SCHEMA_MISMATCH before it writes anything."
+    },
+    {
+      "id": "schema.refuses-mismatched-table",
+      "kind": "contract",
+      "sections": [
+        "§27.4",
+        "§22.2"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "Joining a database whose tables differ from model.json through the adapter's map (a missing or extra column, or another type, nullability, key or index) stops it with SCHEMA_MISMATCH naming the table and column."
+    },
+    {
+      "id": "schema.kind-encodings",
+      "kind": "contract",
+      "sections": [
         "§27.2"
       ],
       "problems": [
         "Schema"
       ],
-      "summary": "The port's migrations, applied to an empty database, give the tables of schema/columns.json for its dialect."
+      "summary": "Stored values keep their kind's rule: a uuid stored as text is lower case with hyphens (an upper-case input is stored lower case), a timestamp stored as text is ISO 8601 with milliseconds and Z, so text order is time order, and epoch_ms is milliseconds."
     },
     {
       "id": "replay.p1-two-events-one-saga",

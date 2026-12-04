@@ -299,9 +299,9 @@ Files: schema/README.md, README.md (§22.2, §24.1–§24.4.1, §26.4, §27, Glo
 [x] The dialect directories, columns.json and the 0001–0003 files are marked deprecated, to be removed in Step S5.7
 Step S5.5 · Schema cases
 Files: cases/cases.json, cases/check.py, conformance/features/schema.feature
-[ ] schema.matches-columns-json becomes schema.matches-model: the adapter's migrations on an empty database give the tables of model.json, through its type map and position model
-[ ] New: schema.records-revision (each revision applied is recorded), schema.fills-revision-2 (rows saved before revision 2 get version 1, compensations [], result null), schema.refuses-unknown-revision and schema.refuses-mismatched-table (joining a database)
-[ ] Each case a scenario in schema.feature; python3 cases/check.py passes
+[x] schema.matches-columns-json becomes schema.matches-model: the adapter's migrations on an empty database give the tables of model.json, through its type map and position model
+[x] New: schema.records-revision (each revision applied is recorded), schema.fills-older-rows (rows saved before revision 2 get version 1, compensations [], result null, the counter the highest position; snapshots survive revision 4), schema.refuses-unknown-revision and schema.refuses-mismatched-table (joining a database), and schema.kind-encodings (moved here from S6.5)
+[x] Each case a scenario in schema.feature; python3 cases/check.py passes (133 cases), and the runner's npm run check still parses every feature and selects its 13 HTTP scenarios
 [ ] Each port's plan gets a box: its adapter packages own their migrations and type map, and its schema test reads spec/schema/model.json
 Step S5.6 · Release v2.2.0
 Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
@@ -354,5 +354,5 @@ Files: cases/cases.json, conformance/features/*.feature (new: rebuild, di, build
 [ ] DI: missing dependency, lifetimes, cycles. Builder: consistency and snapshotEvery overrides. Validation: startup errors, DispatchGuard
 [ ] Leases: renew held, a worker runs a job only under its lease, overlapping CronDispatcher runs; wake-up bus sends nothing on rollback
 [ ] HTTP and containers: x-request-id sets correlationId and must be a UUID, a fresh UUIDv7 command ID, health's role, role selection, migrate exit codes, PORT default, worker serves only /health
-[ ] current_step '' loads as null; the kinds' stored encodings (uuid lower case, timestamp text order); the causation tree
+[ ] current_step '' loads as null; the causation tree
 [ ] python3 cases/check.py passes, every case with a scenario; a second audit finds no rule without a case

@@ -44,7 +44,8 @@ Every adapter has a schema test that reads `spec/schema/model.json`:
 
 - **Matches the model** (`schema.matches-model`): apply the adapter's migrations to an empty database, read back the tables, and compare them with the model under the adapter's position model through its type map: the same tables, columns in order, kinds through the map, nullability, defaults, primary keys, unique keys and indexes.
 - **Records each revision** (`schema.records-revision`): after the migrations, `tarodomain_schema_revision` has a row for every revision.
-- **Fills older rows** (`schema.fills-revision-2`): rows written at revision 1 read back after revision 2 as `fills` says.
+- **Fills older rows** (`schema.fills-older-rows`): rows written at an earlier revision read back after the later ones as `fills` says.
+- **Keeps each kind's rule** (`schema.kind-encodings`): a `uuid` or `timestamp` stored as text is written as its rule says.
 - **Refuses a mismatched database** (`schema.refuses-unknown-revision`, `schema.refuses-mismatched-table`): joining a database at a newer revision, or one whose tables differ, stops with `SCHEMA_MISMATCH`.
 
 The test parses `model.json` with the standard library's JSON reader and applies the same rules as [`check.py`](check.py): see its `model_tables` and `from_model`.
