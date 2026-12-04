@@ -87,7 +87,7 @@
         "§5.5"
       ],
       "problems": [],
-      "summary": "A provided id, correlationId or non-null causationId that isn't a UUID is rejected with INVALID_EVENT_ID, INVALID_CORRELATION_ID, INVALID_CAUSATION_ID (events) or the INVALID_COMMAND_* codes (commands), and an ExecutionContext with a correlationId or causationId that isn't a UUID with INVALID_CORRELATION_ID or INVALID_CAUSATION_ID; a UUID of any version, and a null causationId, are accepted."
+      "summary": "A provided id, correlationId or non-null causationId that isn't a UUID is rejected with INVALID_EVENT_ID, INVALID_CORRELATION_ID, INVALID_CAUSATION_ID (events) or the INVALID_COMMAND_* codes (commands), and an ExecutionContext with a correlationId or causationId that isn't a UUID with INVALID_CORRELATION_ID or INVALID_CAUSATION_ID; a UUID of any version, and a null causationId, are accepted. An ExecutionContext's non-null commandCausationId must be a UUID too (INVALID_CAUSATION_ID)."
     },
     {
       "id": "envelope.event-frozen",
@@ -148,6 +148,17 @@
       "summary": "Events raised while the ExecutionContext is set carry its correlationId and causationId (the command's id)."
     },
     {
+      "id": "envelope.command-causation-id",
+      "kind": "contract",
+      "sections": [
+        "§2.1",
+        "§5.5",
+        "§28.3"
+      ],
+      "problems": [],
+      "summary": "An event raised while handling a command has commandCausationId = the command's causationId: null for a root command, the causing event's id otherwise; it is stored in the command_causation_id column and loads back unchanged. An event raised outside a command has commandCausationId null."
+    },
+    {
       "id": "envelope.aggregate-context-first",
       "kind": "contract",
       "sections": [
@@ -178,6 +189,17 @@
       ],
       "problems": [],
       "summary": "A command a saga dispatches has correlationId = sagaId and causationId = the handled event's id."
+    },
+    {
+      "id": "trace.causation-tree",
+      "kind": "contract",
+      "sections": [
+        "§28.3",
+        "§28.2",
+        "§2.1"
+      ],
+      "problems": [],
+      "summary": "CorrelationTrace.trace returns one entry per event of the correlation ID, in position order, with causationId and commandCausationId; buildTree returns a root node (id the correlation ID) under which each command, a distinct causationId, hangs below the event named by its events' commandCausationId, or below the root when that is null or not among the entries, and each event below its command: for §28.2's chain, root → command cmd-1 → event evt-1 → command cmd-2 → event evt-2."
     },
     {
       "id": "value-object.value-deeply-frozen",
@@ -269,7 +291,7 @@
         "§5.2"
       ],
       "problems": [],
-      "summary": "When the on<EventName> method of a raised event throws, the version stays and the event is not queued."
+      "summary": "When the on<EventName> method of a raised event throws, the version stays, the event is not queued, and the error reaches raise's caller unchanged."
     },
     {
       "id": "aggregate.unknown-event",
@@ -452,7 +474,7 @@
         "§3.4"
       ],
       "problems": [],
-      "summary": "EventRegistry.knows returns true for a registered event type, and for it with its registered version, and false for a type that isn't registered."
+      "summary": "EventRegistry.knows(type) is true when any version of the type is registered; knows(type, version) is true when that version is registered or upcasters lead from it to a registered version; both are false otherwise, as for an unregistered type or a version whose upcasters lead to no registered version."
     },
     {
       "id": "event-store.subscriptions",
@@ -632,7 +654,7 @@
         "§4.2"
       ],
       "problems": [],
-      "summary": "dispatchAll with continueOnError dispatches every command, in order, after one fails, and returns a BatchDispatchResult holding the results and the failure instead of throwing."
+      "summary": "dispatchAll dispatches the commands one by one, in order, each through its own pipeline run, and never throws for a failing command: it returns a BatchDispatchResult whose results are in command order, processed and duplicate results and, for a failure, { status 'failed', commandId, error { code, message } }. With continueOnError false (the default) it stops after the first failure, and the later commands are not dispatched and have no entry; with true it dispatches every command."
     },
     {
       "id": "saga-store.new-saga-version-1",
@@ -763,7 +785,7 @@
         "§19.1"
       ],
       "problems": [],
-      "summary": "loadTimedOut(threshold, { maxCount }) returns at most maxCount sagas."
+      "summary": "loadTimedOut(threshold, { maxCount }) returns at most maxCount sagas, oldest updated_at first."
     },
     {
       "id": "saga-store.load-by-status-ordered",
@@ -800,7 +822,7 @@
         "§10.4"
       ],
       "problems": [],
-      "summary": "Subscribing a handler whose name is already subscribed doesn't add it again, so a publish calls it once; after unsubscribe a publish doesn't call it."
+      "summary": "Subscribing a handler whose name is already subscribed, the same handler or another, is ignored without an error, and the first stays, so a publish calls only it, once; after unsubscribe a publish doesn't call it."
     },
     {
       "id": "event-bus.publish-all-with-results",
@@ -849,7 +871,7 @@
         "§12.3"
       ],
       "problems": [],
-      "summary": "A ShardProjection's getInstanceId gives each shard its own instance; a shard handles only the events whose hash(shardKey) % shardCount matches it, and marks them with handler_name the projection's name and handler_instance the shard's name. A projection that is not sharded marks with handler_instance its own name."
+      "summary": "A ShardProjection's getInstanceId gives each shard its own instance; a shard handles only the events whose hash(shardKey) % shardCount matches it, and marks them with handler_name the projection's name and handler_instance the shard's name; an event for another shard is neither handled nor marked by it. A projection that is not sharded marks with handler_instance its own name."
     },
     {
       "id": "processed-events.mark-idempotent",
@@ -986,6 +1008,18 @@
       "summary": "deleteOld(olderThan) removes the dead letters created before that time and returns how many it removed."
     },
     {
+      "id": "dead-letters.cleanup-job",
+      "kind": "contract",
+      "sections": [
+        "§21.1",
+        "§14.1",
+        "§14.2",
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "One run of the cleanup job calls processedCommands.deleteOld(now − 7 days), processedEvents.deleteOld(now − 30 days) and deadLetters.deleteOld(now − 30 days); the builder's retention changes the three periods; two runs at once are harmless."
+    },
+    {
       "id": "dead-letters.on-failure",
       "kind": "contract",
       "sections": [
@@ -1071,7 +1105,7 @@
         "§24.4.2"
       ],
       "problems": [],
-      "summary": "renew by the holder of a lease it still holds returns true and extends the lease to now + ttl."
+      "summary": "renew by the holder of a lease it still holds returns true, its UPDATE affecting 1 row, and sets the lease's expires_at to now + ttl in epoch milliseconds."
     },
     {
       "id": "leases.renew-lost",
@@ -1080,7 +1114,7 @@
         "§24.4.2"
       ],
       "problems": [],
-      "summary": "renew by a holder whose lease another holder has taken returns false."
+      "summary": "renew by a holder whose lease has expired returns false, whether another holder has taken it or not, and changes nothing."
     },
     {
       "id": "leases.release",
@@ -1096,10 +1130,11 @@
       "kind": "contract",
       "sections": [
         "§24.4.2",
-        "§26.4"
+        "§26.4",
+        "§21.1"
       ],
       "problems": [],
-      "summary": "Of two worker replicas that try a leased job (sequencer, cron-dispatcher, saga-timeouts) on the same tick, only the one whose acquire returns true runs the job; the other doesn't run it."
+      "summary": "Of two worker replicas that try a leased job (sequencer, cron-dispatcher, saga-timeouts, cleanup) on the same tick, only the one whose acquire returns true runs the job; the other doesn't run it."
     },
     {
       "id": "unit-of-work.commit-atomic",
@@ -1224,7 +1259,7 @@
         "§5.5"
       ],
       "problems": [],
-      "summary": "The pipeline sets the ExecutionContext to the command's correlationId and its id as causationId before the handler runs, and clears it after the handler returns, so no correlationId or causationId is left set after dispatch returns."
+      "summary": "The pipeline sets the ExecutionContext to the command's correlationId, its id as causationId and its causationId as commandCausationId before the handler runs, and clears it after the handler, whether it returned or threw, so no ID is left set after dispatch ends; ExecutionContext.run brings the enclosing context back when its work throws."
     },
     {
       "id": "pipeline.mark-race-is-duplicate",
@@ -1309,12 +1344,13 @@
       "kind": "contract",
       "sections": [
         "§11.1",
-        "§11.4"
+        "§11.4",
+        "§11.2"
       ],
       "problems": [
         "P15"
       ],
-      "summary": "A command a saga dispatches from inside a strong command's publishAll, routed to the EventualConsistencyPipeline, joins the active unit of work: its pipeline does not begin, commit or roll back one, its events and mark commit with the outer command's writes, and an outer rollback leaves neither in the store."
+      "summary": "A command a saga dispatches from inside a strong command's publishAll, routed to the EventualConsistencyPipeline, joins the active unit of work: its pipeline does not begin, commit or roll back one, nor publish its events in process; its events and mark commit with the outer command's writes, the outermost pipeline enqueues its events after its commit, and an outer rollback leaves neither events nor mark in the store."
     },
     {
       "id": "pipeline.nested-conflict-reruns-outer",
@@ -1368,17 +1404,27 @@
         "§29.1"
       ],
       "problems": [],
-      "summary": "build() fails, with an error listing the issue and naming the registration, on a duplicate aggregate, command, saga or projection registration, a state-mode aggregate without stateRepositoryFactory, a saga without a startsWhen handler, a projection without an on[EventName] handler, and an event type referenced but not registered in the EventRegistry."
+      "summary": "build() fails, with an error listing the issue under its code and naming the registration, on a duplicate event type (DUPLICATE_EVENT_REGISTRATION), a duplicate aggregate, command, saga or projection registration (INVALID_CONFIGURATION), a state-mode aggregate without stateRepositoryFactory (MISSING_DEPENDENCY), a saga without a startsWhen handler and a projection without an on[EventName] handler (INVALID_CONFIGURATION), and an event type referenced but not registered in the EventRegistry (UNKNOWN_EVENT_TYPE)."
+    },
+    {
+      "id": "validation.unused-event-warning",
+      "kind": "contract",
+      "sections": [
+        "§29.1"
+      ],
+      "problems": [],
+      "summary": "An event type registered but used by no aggregate, projection or saga is a warning: build() logs it, naming the type, and succeeds."
     },
     {
       "id": "validation.dispatch-guard",
       "kind": "contract",
       "sections": [
         "§29.2",
-        "§22.2"
+        "§22.2",
+        "§21.2"
       ],
       "problems": [],
-      "summary": "DispatchGuard refuses a command with no handler with COMMAND_HANDLER_NOT_REGISTERED and an event of an unregistered type with UNKNOWN_EVENT_TYPE. A projection with no handler for an event skips it under skip, skips it and logs a warning under warn, and throws under strict."
+      "summary": "DispatchGuard refuses a command with no handler with COMMAND_HANDLER_NOT_REGISTERED and an event of an unregistered type with UNKNOWN_EVENT_TYPE. A projection with no handler for an event skips and marks it under skip, the default, does so and logs a warning under warn, and under strict throws MISSING_EVENT_HANDLER, which is not retryable, so the event is dead-lettered."
     },
     {
       "id": "builder.consistency-override",
@@ -1699,7 +1745,26 @@
         "§12.3"
       ],
       "problems": [],
-      "summary": "rebuild(projection) calls, in order, onRebuildStart, subscriptionManager.reset (lastSeen null), processedEvents.deleteByHandler, cronDispatcher.catchUp until hasMore is false, and onRebuildComplete. callHooks false leaves out the two hooks; resetIdempotency false leaves out deleteByHandler."
+      "summary": "rebuild(projection) calls, in order, onRebuildStart, subscriptionManager.reset (lastSeen null), processedEvents.deleteByHandler, cronDispatcher.catchUp until hasMore is false (maxPasses unlimited by default), and onRebuildComplete. callHooks (default true) false leaves out the two hooks; resetIdempotency (default true) false leaves out deleteByHandler. It returns a RebuildResult { projection, eventsProcessed, passes, completed, failedEventId?, error? }. completed is true when the replay ran until hasMore was false, with or without the hooks."
+    },
+    {
+      "id": "rebuild.max-passes",
+      "kind": "contract",
+      "sections": [
+        "§20.1"
+      ],
+      "problems": [],
+      "summary": "Reaching maxPasses before hasMore is false stops the rebuild there: onRebuildComplete is not called, and the RebuildResult has completed false and the events handled so far."
+    },
+    {
+      "id": "rebuild.continue-on-error",
+      "kind": "contract",
+      "sections": [
+        "§20.1",
+        "§21.2"
+      ],
+      "problems": [],
+      "summary": "An event the projection fails on during a rebuild is not retried across runs. With continueOnError false (the default) the rebuild stops there, leaves the cursor before the event, doesn't call onRebuildComplete, and returns completed false with failedEventId and error; with true the event is dead-lettered at once, whatever the error, and the rebuild goes on to completed true. eventsProcessed doesn't count the dead-lettered event."
     },
     {
       "id": "timeout.claims-first",
@@ -1877,7 +1942,7 @@
         "§20.1"
       ],
       "problems": [],
-      "summary": "With batchSize 10 and 25 events after a subscription's cursor, catchUp(name) called until hasMore is false handles 10, 10 and 5 events, returning hasMore true, true and false."
+      "summary": "catchUp(name) returns hasMore true when its batch read was full (batchSize events, default 100), false otherwise: with batchSize 10, 25 events take calls of 10, 10 and 5, and 20 events calls of 10, 10 and 0, the pass that ends exactly at the last event still reporting true."
     },
     {
       "id": "catch-up.stream-subscription",
@@ -1905,7 +1970,7 @@
         "§18.2"
       ],
       "problems": [],
-      "summary": "ensureAllSubscriptions creates a cursor, with lastSeen null, for each registered subscription that has none and leaves the others unchanged; isCaughtUp is false while events remain after a cursor and true once none do; areAllCaughtUp is true only when every subscription is; getLagReport has an entry per subscription; reset(name) deletes the cursor and creates it again with lastSeen null."
+      "summary": "ensureAllSubscriptions creates a cursor, with lastSeen null, for each registered subscription that has none, leaves the others unchanged, and returns the names it created, [] when none; isCaughtUp is false while events remain after a cursor and true once none do; areAllCaughtUp is true only when every subscription is; getLagReport has an entry per subscription; reset(name) deletes the cursor and creates it again with lastSeen null."
     },
     {
       "id": "catch-up.retryable-stops",
@@ -1955,7 +2020,7 @@
         "§18.4"
       ],
       "problems": [],
-      "summary": "The BackpressureController's maxDurationMs defaults to 25000 and maxEventsPerRun to 10000; a run stops at maxEventsPerRun events, at maxPassesPerSubscription batches of one subscription, and reads no further batch once maxDurationMs has passed, leaving the rest for the next run; it waits the throttle delay between two batches."
+      "summary": "The BackpressureController's maxDurationMs defaults to 25000, maxEventsPerRun to 10000, maxPassesPerSubscription to 10 and the throttle delay to 0; a run stops at maxEventsPerRun events, at maxPassesPerSubscription batches of one subscription, and reads no further batch once maxDurationMs has passed, leaving the rest for the next run; it waits the throttle delay between two batches."
     },
     {
       "id": "catch-up.overlapping-runs",
@@ -2104,7 +2169,7 @@
         "§26.4"
       ],
       "problems": [],
-      "summary": "The container runs the role named by the TARODOMAIN_ROLE environment variable, or by its first argument."
+      "summary": "The container runs the role named by its first argument or, without one, by the TARODOMAIN_ROLE environment variable; the argument wins when both are given. With neither, or a role that is not api, worker or migrate, the process exits with a non-zero code before starting anything."
     },
     {
       "id": "container.migrate-exit-code",
@@ -2132,7 +2197,7 @@
         "§26.4"
       ],
       "problems": [],
-      "summary": "The worker role answers GET /health and serves nothing else: a command POSTed to it is not dispatched."
+      "summary": "The worker role answers GET /health and serves nothing else: any other request gets 404, and a command POSTed to it is not dispatched."
     },
     {
       "id": "errors.categories",

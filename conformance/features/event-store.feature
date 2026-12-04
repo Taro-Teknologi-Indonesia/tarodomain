@@ -134,11 +134,23 @@ Feature: Event store
     And the stored event is still at version "1.0.0"
 
   @event-store.registry-knows
-  Scenario: EventRegistry.knows tells a registered event type from one that isn't
-    Given an EventRegistry with "Deposited" registered at version "1.2.0"
-    Then knows("Deposited") returns true
-    And knows("Deposited", "1.2.0") returns true
-    And knows("Withdrawn") returns false
+  Scenario Outline: EventRegistry.knows tells a registered event type and version from one that isn't
+    Given an EventRegistry with "Deposited" registered at version "1.2.0" and at no other version
+    And upcasters for "Deposited" from "1.0.0" to "1.1.0" and from "1.1.0" to "1.2.0"
+    And an upcaster for "Deposited" from "0.8.0" to "0.9.0", a version that isn't registered
+    When knows is called with <arguments>
+    Then it returns <answer>
+
+    Examples:
+      | arguments              | answer                                                   |
+      | ("Deposited")          | true, since a version of the type is registered          |
+      | ("Deposited", "1.2.0") | true, since that version is registered                   |
+      | ("Deposited", "1.0.0") | true, since upcasters lead from it to "1.2.0"            |
+      | ("Deposited", "1.1.0") | true, since an upcaster leads from it to "1.2.0"         |
+      | ("Deposited", "0.8.0") | false, since its upcaster leads to no registered version |
+      | ("Deposited", "2.0.0") | false                                                    |
+      | ("Withdrawn")          | false                                                    |
+      | ("Withdrawn", "1.0.0") | false                                                    |
 
   # --- Subscription cursors (§3.2, §18.1) ------------------------------------
 

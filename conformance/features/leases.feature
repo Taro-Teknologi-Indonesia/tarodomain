@@ -37,17 +37,22 @@ Feature: Leases
   @leases.renew-held
   Scenario: Renewing a lease the holder still holds extends it
     Given holder "a" holds the lease "saga-timeouts", not yet expired
-    When holder "a" calls renew for it with a ttl
-    Then renew returns true
-    And "a" holds the lease until now + ttl
+    When holder "a" calls renew for it with ttl 30000 ms
+    Then renew returns true, its UPDATE having affected 1 row
+    And the lease's row has holder "a" and expires_at now + 30000, in epoch milliseconds
 
   @leases.renew-lost
-  Scenario: Renewing a lease another holder has taken returns false
+  Scenario Outline: Renewing a lease that has expired returns false
     Given holder "a" held the lease "saga-timeouts" and let it expire
-    And holder "b" has acquired it
+    And <after>
     When holder "a" calls renew for it
     Then renew returns false
-    And "b" still holds the lease
+    And <holds>
+
+    Examples:
+      | after                        | holds                                                              |
+      | holder "b" has acquired it   | "b" still holds the lease                                          |
+      | no other holder has taken it | the lease's expires_at is unchanged, and any holder can acquire it |
 
   @leases.release
   Scenario Outline: Only the holder can release a lease
@@ -73,3 +78,4 @@ Feature: Leases
       | "sequencer"       | the Sequencer              |
       | "cron-dispatcher" | the CronDispatcher         |
       | "saga-timeouts"   | the saga timeout scheduler |
+      | "cleanup"         | the cleanup job            |

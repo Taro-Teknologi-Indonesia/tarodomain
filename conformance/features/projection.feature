@@ -37,4 +37,5 @@ Feature: Projection
     When E is handled by shard 0 and by shard 1
     Then only shard 1 calls its on<EventName> method for E
     And shard 1 marks E with handler_name "balances" and handler_instance shard 1's name
+    And shard 0 neither handles E nor marks it: processed_events has no row for E with handler_instance shard 0's name
     But a projection "totals" that is not sharded marks its events with handler_instance "totals"

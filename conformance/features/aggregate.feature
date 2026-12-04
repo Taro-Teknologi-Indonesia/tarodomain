@@ -35,8 +35,9 @@ Feature: Aggregate
   @aggregate.throwing-handler-changes-nothing
   Scenario: An event whose handler throws changes nothing
     Given an aggregate at version 2 with no uncommitted events
-    When it raises an event whose on<EventName> method throws
-    Then the version is still 2
+    When it raises an event whose on<EventName> method throws an error E
+    Then raise throws E itself, unchanged, to its caller
+    And the version is still 2
     And getUncommittedChanges returns an empty list
 
   @aggregate.unknown-event

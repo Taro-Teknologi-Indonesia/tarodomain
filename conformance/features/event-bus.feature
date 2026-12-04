@@ -19,13 +19,16 @@ Feature: Event bus
 
   @event-bus.subscribe-once-by-name
   Scenario: A handler is subscribed once by its name, and unsubscribe removes it
-    Given an InMemoryEventBus with a handler named "audit" subscribed
+    Given an InMemoryEventBus with a handler H1 named "audit" subscribed
     When the same handler is subscribed again
+    And another handler H2, also named "audit", is subscribed
+    Then neither subscribe throws
+    When an event is published
+    Then H1 is called once
+    And H2 is not called
+    When H1 is unsubscribed
     And an event is published
-    Then the handler is called once
-    When the handler is unsubscribed
-    And an event is published
-    Then the handler is not called
+    Then H1 is not called
 
   @event-bus.publish-all-with-results
   Scenario: publishAllWithResults goes on after a failure and doesn't throw

@@ -100,18 +100,22 @@ Feature: Command pipeline
   # --- Execution context (§5.5) ----------------------------------------------
 
   @pipeline.context-cleared
-  Scenario Outline: The pipeline clears the ExecutionContext after the handler
-    Given a command with correlationId C, routed to the <pipeline>
+  Scenario Outline: The pipeline clears the ExecutionContext after the handler, whether it returned or threw
+    Given a command with correlationId C and causationId K, routed to the <pipeline>, whose handler <ends>
     And no ExecutionContext is set
     When the command is dispatched
-    Then its handler sees an ExecutionContext with correlationId C and causationId the command's id
-    And the ExecutionContext is cleared after the handler returns
-    And after dispatch returns no correlationId or causationId is set
+    Then its handler sees an ExecutionContext with correlationId C, causationId the command's id and commandCausationId K
+    And the ExecutionContext is cleared after the handler <ended>
+    And after dispatch ends no correlationId, causationId or commandCausationId is set
+    When ExecutionContext.run is called with a context C2 while the context C1 is set, and its work throws
+    Then the context C1 is set again after run
 
     Examples:
-      | pipeline                    |
-      | StrongConsistencyPipeline   |
-      | EventualConsistencyPipeline |
+      | pipeline                    | ends                         | ended   |
+      | StrongConsistencyPipeline   | returns                      | returns |
+      | EventualConsistencyPipeline | returns                      | returns |
+      | StrongConsistencyPipeline   | throws a non-retryable error | throws  |
+      | EventualConsistencyPipeline | throws a non-retryable error | throws  |
 
   # --- Repeats (§14.1) -------------------------------------------------------
 
@@ -199,6 +203,8 @@ Feature: Command pipeline
     When the outer command is dispatched
     Then the nested command's EventualConsistencyPipeline does not begin, commit or roll back a unit of work
     And the nested command's events and processed_commands mark commit with the outer command's writes
+    And the nested command's pipeline does not publish its events in process
+    And after its commit the outermost pipeline enqueues the nested command's events with its own
     But when the outer attempt rolls back, neither the nested command's events nor its mark are in the store
 
   @pipeline.nested-conflict-reruns-outer

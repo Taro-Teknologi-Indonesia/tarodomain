@@ -4,7 +4,9 @@ Feature: Dead letters
   DeadLetterWriter (§21.2) writes an entry once retries are exhausted, and
   replay(id) runs the entry's handler again: on an event loaded by ID, or,
   for a SAGA_COMPENSATION_STUCK entry, on the saga's remaining compensations.
-  A RetryPolicy (§21.3) retries a single call in process.
+  A RetryPolicy (§21.3) retries a single call in process. The cleanup job
+  (§21.1) deletes processed_commands, processed_events and dead letters
+  past their retention.
 
   Each scenario is one case of cases/cases.json, named by its tag; a port's
   test names the case ID. The runner skips them: none is tagged strong
@@ -40,6 +42,21 @@ Feature: Dead letters
     When deleteOld is called with that time
     Then it returns 2
     And only the dead letter created after it remains
+
+  @dead-letters.cleanup-job
+  Scenario Outline: The cleanup job deletes what is past each retention
+    Given an app built with <retention>
+    When the cleanup job runs once at time now
+    Then it calls processedCommands.deleteOld(<commands>)
+    And it calls processedEvents.deleteOld(<events>)
+    And it calls deadLetters.deleteOld(<letters>)
+    When two runs of the cleanup job start at once
+    Then neither fails, and the rows left are those one run leaves
+
+    Examples:
+      | retention                                                                                            | commands     | events        | letters       |
+      | no retention set                                                                                     | now − 7 days | now − 30 days | now − 30 days |
+      | a retention of 1 day for processed commands, 2 days for processed events and 3 days for dead letters | now − 1 day  | now − 2 days  | now − 3 days  |
 
   # --- Replay ----------------------------------------------------------------
 

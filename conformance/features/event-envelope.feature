@@ -4,9 +4,10 @@ Feature: Event envelope
   missing ones are generated. An event has a name and a version, is frozen
   once raised, rehydrated or published, and serializes to a SerializedEvent;
   a command has a name the CommandRegistry finds its class by (§4.3). The
-  ExecutionContext (§5.5) fills in correlationId and causationId when an
-  aggregate raises an event (§5.2), and a saga sets them on the commands it
-  dispatches (§13.1, §13.4, §28.2).
+  ExecutionContext (§5.5) fills in correlationId, causationId and
+  commandCausationId when an aggregate raises an event (§5.2), and a saga
+  sets correlationId and causationId on the commands it dispatches (§13.1,
+  §13.4, §28.2).
 
   Each scenario is one case of cases/cases.json, named by its tag; a port's
   test names the case ID. The runner skips them: none is tagged strong
@@ -54,20 +55,22 @@ Feature: Event envelope
     Then <result>
 
     Examples:
-      | message          | field         | value                                  | made    | result                                             |
-      | event            | id            | "not-a-uuid"                           | created | it is rejected with INVALID_EVENT_ID               |
-      | event            | correlationId | "not-a-uuid"                           | created | it is rejected with INVALID_CORRELATION_ID         |
-      | event            | causationId   | "not-a-uuid"                           | created | it is rejected with INVALID_CAUSATION_ID           |
-      | command          | id            | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_ID             |
-      | command          | correlationId | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_CORRELATION_ID |
-      | command          | causationId   | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_CAUSATION_ID   |
-      | ExecutionContext | correlationId | "not-a-uuid"                           | set     | it is rejected with INVALID_CORRELATION_ID         |
-      | ExecutionContext | causationId   | "not-a-uuid"                           | set     | it is rejected with INVALID_CAUSATION_ID           |
-      | event            | id            | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that id                       |
-      | event            | causationId   | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that causationId              |
-      | event            | causationId   | null                                   | created | it is accepted, with causationId null              |
-      | command          | id            | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that id                       |
-      | command          | causationId   | null                                   | created | it is accepted, with causationId null              |
+      | message          | field              | value                                  | made    | result                                             |
+      | event            | id                 | "not-a-uuid"                           | created | it is rejected with INVALID_EVENT_ID               |
+      | event            | correlationId      | "not-a-uuid"                           | created | it is rejected with INVALID_CORRELATION_ID         |
+      | event            | causationId        | "not-a-uuid"                           | created | it is rejected with INVALID_CAUSATION_ID           |
+      | command          | id                 | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_ID             |
+      | command          | correlationId      | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_CORRELATION_ID |
+      | command          | causationId        | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_CAUSATION_ID   |
+      | ExecutionContext | correlationId      | "not-a-uuid"                           | set     | it is rejected with INVALID_CORRELATION_ID         |
+      | ExecutionContext | causationId        | "not-a-uuid"                           | set     | it is rejected with INVALID_CAUSATION_ID           |
+      | ExecutionContext | commandCausationId | "not-a-uuid"                           | set     | it is rejected with INVALID_CAUSATION_ID           |
+      | ExecutionContext | commandCausationId | null                                   | set     | it is accepted, with commandCausationId null       |
+      | event            | id                 | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that id                       |
+      | event            | causationId        | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that causationId              |
+      | event            | causationId        | null                                   | created | it is accepted, with causationId null              |
+      | command          | id                 | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that id                       |
+      | command          | causationId        | null                                   | created | it is accepted, with causationId null              |
 
   # --- Freezing, serialization and rehydration (§2.1) ------------------------
 
@@ -135,6 +138,22 @@ Feature: Event envelope
     When an aggregate raises an event
     Then the event's correlationId is the command's correlationId
     And its causationId is the command's id
+
+  @envelope.command-causation-id
+  Scenario Outline: An event raised for a command carries the command's causationId as commandCausationId
+    Given a command with id "0190a5b2-7c3e-7000-8000-000000000c02", correlationId "0190a5b2-7c3e-7000-8000-0000000000aa" and causationId <causation>
+    When the command is dispatched and its handler raises an event
+    Then the event's causationId is "0190a5b2-7c3e-7000-8000-000000000c02"
+    And its commandCausationId is <causation>
+    When the event is appended to the event store and loaded back
+    Then the stored row's command_causation_id is <causation>
+    And the loaded event's commandCausationId is <causation>
+    But an event raised with no ExecutionContext set has commandCausationId null
+
+    Examples:
+      | causation                                                        |
+      | null, a root command                                             |
+      | "0190a5b2-7c3e-7000-8000-000000000e01", the event that caused it |
 
   @envelope.aggregate-context-first
   Scenario: An aggregate's own context comes before the ambient one

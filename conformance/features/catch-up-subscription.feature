@@ -25,12 +25,17 @@ Feature: Catch-up subscription
       | null          | the events from the first position                  |
 
   @catch-up.has-more
-  Scenario: hasMore says whether events remain after a batch
-    Given batchSize is 10
-    And a subscription with 25 events after its cursor
+  Scenario Outline: hasMore is true when a batch read was full
+    Given <batchSize>
+    And a subscription with <count> events after its cursor
     When catchUp is called for the subscription until it returns hasMore false
-    Then the first and the second call each handle 10 events and return hasMore true
-    And the third call handles the last 5 events and returns hasMore false
+    Then the calls handle and return, in order: <calls>
+
+    Examples:
+      | batchSize          | count | calls                                                                        |
+      | batchSize is 10    | 25    | 10 events, hasMore true; 10 events, hasMore true; 5 events, hasMore false    |
+      | batchSize is 10    | 20    | 10 events, hasMore true; 10 events, hasMore true; 0 events, hasMore false    |
+      | no batchSize given | 250   | 100 events, hasMore true; 100 events, hasMore true; 50 events, hasMore false |
 
   @catch-up.stream-subscription
   Scenario Outline: A subscription with a streamId reads that stream with loadStreamAfterEvent
@@ -56,8 +61,11 @@ Feature: Catch-up subscription
     Given subscriptions "orders" and "billing" registered with the SubscriptionManager
     And only "orders" has a cursor in the subscriptions table, with 2 events after it
     When ensureAllSubscriptions is called
-    Then a cursor for "billing" is created, with lastSeen null
+    Then it returns ["billing"]
+    And a cursor for "billing" is created, with lastSeen null
     And the cursor of "orders" is unchanged
+    When ensureAllSubscriptions is called again
+    Then it returns [] and changes no cursor
     And isCaughtUp("orders") is false, since events remain after its cursor
     And areAllCaughtUp is false
     And getLagReport has an entry for "orders" and one for "billing"
@@ -93,10 +101,10 @@ Feature: Catch-up subscription
     Then <what happens>
 
     Examples:
-      | before | event             | how it goes              | what happens                                                                                                      |
-      | 1      | E                 | throws a retryable error | the pass stops at E, and failedAttempts is 2                                                                      |
-      | 4      | E                 | throws a retryable error | E is dead-lettered with attempts 5, the cursor advances past it, and failedEventId and failedAttempts are cleared |
-      | 3      | E                 | succeeds                 | the cursor advances past E, and failedEventId and failedAttempts are cleared                                      |
+      | before | event | how it goes              | what happens                                                                                                      |
+      | 1      | E     | throws a retryable error | the pass stops at E, and failedAttempts is 2                                                                      |
+      | 4      | E     | throws a retryable error | E is dead-lettered with attempts 5, the cursor advances past it, and failedEventId and failedAttempts are cleared |
+      | 3      | E     | succeeds                 | the cursor advances past E, and failedEventId and failedAttempts are cleared                                      |
 
   @catch-up.moves-past-dead-lettered-early
   Scenario: An early saga event past its window does not hold up the subscription
@@ -115,12 +123,12 @@ Feature: Catch-up subscription
     Then <outcome>
 
     Examples:
-      | setting                                                   | outcome                                                                                     |
-      | no budgets given                                          | its maxDurationMs is 25000 and its maxEventsPerRun is 10000                                 |
-      | maxEventsPerRun 20 and maxPassesPerSubscription 5         | it handles 20 events and leaves the other 30 for the next run                               |
-      | maxPassesPerSubscription 2                                | it reads 2 batches of the subscription, 20 events, and leaves the other 30 for the next run |
-      | a maxDurationMs that has passed when the first batch ends | it reads no batch after the first and leaves the other 40 events for the next run           |
-      | maxPassesPerSubscription 5 and a throttle delay of 100 ms | it waits at least 100 ms between two batches                                                |
+      | setting                                                   | outcome                                                                                                            |
+      | no budgets given                                          | its maxDurationMs is 25000, its maxEventsPerRun 10000, its maxPassesPerSubscription 10 and its throttle delay 0 ms |
+      | maxEventsPerRun 20 and maxPassesPerSubscription 5         | it handles 20 events and leaves the other 30 for the next run                                                      |
+      | maxPassesPerSubscription 2                                | it reads 2 batches of the subscription, 20 events, and leaves the other 30 for the next run                        |
+      | a maxDurationMs that has passed when the first batch ends | it reads no batch after the first and leaves the other 40 events for the next run                                  |
+      | maxPassesPerSubscription 5 and a throttle delay of 100 ms | it waits at least 100 ms between two batches                                                                       |
 
   @catch-up.overlapping-runs
   Scenario: Two overlapping CronDispatcher runs stay correct through processed_events

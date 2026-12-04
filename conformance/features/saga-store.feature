@@ -118,10 +118,10 @@ Feature: Saga store
     And they are ordered by updated_at ascending
 
   @saga-store.load-timed-out-max-count
-  Scenario: loadTimedOut returns at most maxCount sagas
-    Given 5 RUNNING sagas updated before a threshold
+  Scenario: loadTimedOut returns at most maxCount sagas, oldest updated_at first
+    Given 5 RUNNING sagas S1 to S5 updated before a threshold, S1 the most recently and S5 the longest ago, and started in the order S1 to S5
     When sagaStore.loadTimedOut is called with the threshold and maxCount 2
-    Then it returns 2 of them
+    Then it returns 2 sagas: S5, then S4
 
   # --- delete and count ------------------------------------------------------
 

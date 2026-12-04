@@ -172,6 +172,7 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 | `eventVersion` | string | Schema version (semver). Default: `"1.0.0"`. Declared per class, like `eventName`. Used by upcasters. |
 | `correlationId` | UUIDv7 | End-to-end trace ID. Inherited from command. |
 | `causationId` | UUIDv7 \| null | ID of the command/event that caused this event. null = root. |
+| `commandCausationId` | UUID \| null | For an event a command raised: that command's own `causationId`, the event (or null) that caused the command. Commands are not stored, so this is how a trace links an event to the event before its command (§28.3). Set from the `ExecutionContext` (§5.5); null outside a command. |
 | `metadata` | Map<string, primitive> | Free-form metadata (userId, IP, etc.). Frozen. |
 | `occurredAt` | DateTime | When the event was raised. |
 | **Business fields** | user-defined | Declared as constructor parameters on subclass. |
@@ -192,6 +193,7 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 | `event_type` | `eventName` |
 | `event_version` | `eventVersion` |
 | `causation_id` | `causationId` (nullable) |
+| `command_causation_id` | `commandCausationId` (nullable) |
 | `correlation_id` | `correlationId` |
 | `data` | JSON of business fields |
 | `metadata` | JSON of metadata |
@@ -267,7 +269,7 @@ Test vector: the compensating command's inputs, with `late` in place of `compens
 
 - `generate()` — fresh UUIDv7.
 - `fromExisting(uuid)` — parse any valid UUID (any version).
-- `fromUuidv7(uuid)` — parse, enforce v7 only.
+- `fromUuidv7(uuid)` — parse, enforce v7 only: another version throws `VALUE_OBJECT_INVALID`.
 
 Values are stored in lower case, so equality ignores case. An invalid UUID throws `VALUE_OBJECT_INVALID`.
 
@@ -312,7 +314,7 @@ interface EventStoreAdapter:
   loadByCorrelationId(correlationId) → SerializedEvent[]
   loadByIds(eventIds[]) → SerializedEvent[]  // in the order given; for the wake-up bus (§24.4.3)
   streamExists(streamId) → boolean
-  getStreamVersion(streamId) → int
+  getStreamVersion(streamId) → int  // 0 for a stream with no events
   getStreamMetadata(streamId) → StreamMetadata | null
   deleteStream(streamId) → void
   subscribe(name, options?) → Subscription
@@ -337,7 +339,7 @@ Maps `(eventType, version)` → factory function. Handles:
 - `register(eventClass, { version, factory? })` — register an event type.
 - `registerUpcaster(eventType, fromVersion, toVersion, upcasterFn)` — register a version transform.
 - `deserialize(serialized)` — apply upcasters → call factory → return typed event.
-- `knows(eventType, version?)` — check if registered.
+- `knows(eventType, version?)` — check if registered. Without a version: true when any version of the type is registered. With one: true when that version is registered, or upcasters lead from it to a registered version.
 
 **Upcaster pipeline:** Events stored as v1.0.0. Latest registered is v1.2.0.
 Chain: v1.0.0 →(upcasterA)→ v1.1.0 →(upcasterB)→ v1.2.0. Applied on read.
@@ -379,6 +381,12 @@ interface CommandDispatcher:
   dispatch(command) → CommandDispatchResult
   dispatchAll(commands[], { continueOnError? }) → BatchDispatchResult
   canDispatch(command) → boolean
+```
+
+`dispatchAll` dispatches the commands one by one, in order, each through its own pipeline run (its own unit of work and retries). It never throws for a command that fails: the failure is an entry of the result. With `continueOnError` false (the default) it stops after the first failure, and the commands after it are not dispatched and have no entry; with true it dispatches every command.
+
+```
+BatchDispatchResult: { results: (CommandDispatchResult | { status: 'failed', commandId, error: { code, message } })[] }   // in command order
 ```
 
 ```
@@ -429,7 +437,7 @@ Maps command classes to handlers. Also maps command type names to classes (for d
 2. Call `applyEvent(enrichedEvent)` → find `on[EventName]` method → call it → increment version.
 3. Push enriched event to uncommitted buffer.
 
-If the handler throws, nothing changes: the version stays, and the event is not queued.
+If the handler throws, nothing changes: the version stays, and the event is not queued. The error reaches `raise`'s caller unchanged.
 
 **`applyEvent(event)` flow:**
 
@@ -465,7 +473,7 @@ If the handler throws, nothing changes: the version stays, and the event is not 
 Links events to commands via tracing IDs. Set by the pipeline before `handle()`, cleared after.
 
 ```
-ExecutionContext.set({ correlationId: command.correlationId, causationId: command.id })
+ExecutionContext.set({ correlationId: command.correlationId, causationId: command.id, commandCausationId: command.causationId })
 // → repo.load() sets context on aggregate instance
 // → aggregate.raise() enriches events with context
 // → repo.save() appends enriched events
@@ -474,7 +482,7 @@ ExecutionContext.clear()
 ExecutionContext.run(context, work)  // scoped: set → work → the enclosing context is back
 ```
 
-Both IDs must be UUIDs (`INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`).
+Its IDs must be UUIDs: `correlationId` (`INVALID_CORRELATION_ID`), and `causationId` and a non-null `commandCausationId` (`INVALID_CAUSATION_ID`). The pipeline clears the context after the handler whether it returned or threw, and `run` brings the enclosing context back whether `work` returned or threw, so a failed dispatch never leaves its context for the next one.
 
 **Storage:** The context lives in the Kernel's request-scoped context storage, never in a plain module-level variable. The storage is pluggable:
 
@@ -619,7 +627,7 @@ interface SagaStoreAdapter:
 
 ```
 SagaSaveInput: { sagaId, sagaType, correlationId, state, status, currentStep, compensations, failureReason? }
-SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }
+SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }   // startedAt: set by the first save, never changed by a later save, complete or fail; the compensating and late-step IDs derive from it (§2.2)
 ```
 
 `currentStep` is the last step whose outcome the saga saved (§13.1), so a handler loading the saga can tell an early event from one it can handle (§13.3, P9).
@@ -665,7 +673,7 @@ interface EventHandler:
 
 Implements `SubscribableEventBus`:
 
-- `subscribe(handler)` — register handler (prevents duplicates by name).
+- `subscribe(handler)` — register handler (prevents duplicates by name: a second handler with a name already subscribed is ignored, without an error, and the first stays).
 - `unsubscribe(handler)` — unregister.
 - `publishAll(events)` — fail-fast: throws `EventHandlerError` on first failure.
 - `publishAllWithResults(events)` — continue-on-error: collects all results, doesn't throw.
@@ -706,7 +714,7 @@ Separate worker that consumes from the queue:
    7. `UnitOfWork.commit()` — all writes atomic.
    8. On failure: `UnitOfWork.rollback()` — discard all writes.
 
-**A nested command** (P15): a command dispatched while a unit of work is active, such as a command a saga dispatches from inside a strong command's `publishAll`, joins that unit of work, whichever pipeline it is routed to. Its pipeline runs its steps without the begin, the commit and the rollback (here steps 2.1 and 2.3–2.6). Its events, its mark and everything its own `publishAll` writes commit with the outer command's writes, or not at all. A nested pipeline that began a unit of work of its own would commit its command before the outer one, and a rolled-back outer attempt would leave the nested command's events in the store.
+**A nested command** (P15): a command dispatched while a unit of work is active, such as a command a saga dispatches from inside a strong command's `publishAll`, joins that unit of work, whichever pipeline it is routed to. Its pipeline runs its steps without the begin, the commit and the rollback (here steps 2.1 and 2.3–2.6). Its events, its mark and everything its own `publishAll` writes commit with the outer command's writes, or not at all. A nested command routed to the eventual pipeline doesn't publish its events in process: the outermost pipeline enqueues them with its own after its commit, as step 8 of §11.2 does, and a lost enqueue is caught up (§18.3). A nested pipeline that began a unit of work of its own would commit its command before the outer one, and a rolled-back outer attempt would leave the nested command's events in the store.
 
 **No retry in place** (P16): inside an active unit of work nothing is retried in place. A conflict in a nested command, or in a saga's versioned save (§13.3), is thrown up to the outermost `withRetry`, the one that began the unit of work, which rolls the whole attempt back and runs it again from step 2.1. A nested pipeline that rolled back and retried alone would discard the writes it shares with the outer command, and the outer command would then commit the rest.
 
@@ -787,7 +795,7 @@ interface UnitOfWork:
 class ConcurrencyChecker:
   assert(expected, actual, streamId)  // throws OptimisticConcurrencyError on mismatch
   withRetry(operation) → T  // retries on OptimisticConcurrencyError (exponential backoff + jitter)
-  computeDelay(attempt) → int
+  computeDelay(attempt) → int  // attempt counts from 0: min(initialMs * multiplier^attempt, maxMs), then ±10% jitter
 ```
 
 Default: 3 retries, 10ms → 20ms → 40ms backoff, ±10% jitter.
@@ -817,7 +825,7 @@ Default: 3 retries, 10ms → 20ms → 40ms backoff, ±10% jitter.
 5. If not found → skip (unknown event type — mark as processed to prevent retry).
 6. `markProcessed(event)` → insert into `processed_events`.
 
-**Sharding (`ShardProjection`):** Override `getInstanceId(event)` to return per-shard instance ID. Each shard processes only events matching `hash(shardKey) % shardCount`.
+**Sharding (`ShardProjection`):** Override `getInstanceId(event)` to return per-shard instance ID. Each shard processes only events matching `hash(shardKey) % shardCount`; an event for another shard is neither handled nor marked by this one.
 
 **Rebuild hooks:** `onRebuildStart()` (drop tables), `onRebuildComplete()` (create indexes).
 
@@ -1011,7 +1019,7 @@ CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, event
 
 `COMMAND_ALREADY_PROCESSED` may signal a repeat inside the pipeline, for example from an adapter whose insert hit the key, but the pipeline always turns it into the `duplicate` result. It never reaches a caller or an HTTP answer, and it is not retryable: a retry would find the same mark (§22.2).
 
-**TTL:** 7-day retention (D1: scheduled cleanup. DynamoDB: native TTL). After it a repeated command ID is not recognised and runs again.
+**TTL:** 7-day retention, kept by the cleanup job (§21.1). After it a repeated command ID is not recognised and runs again.
 
 **Pipeline integration:** Check before dispatch, and re-check on each retry. In both modes the mark is written inside the unit of work, so a nested command's mark commits or rolls back with the outer command's writes (§11.1, P17). In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). In both modes the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing kept, and the run treats the command as a repeat. Two strong runs of one command usually meet first at the stream's version (§7.3); the retry then finds the mark in step 2.1. The key catches the rest, such as a command whose handler appends to a different stream each run.
 
@@ -1023,7 +1031,7 @@ CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, event
 
 Already covered in sections 12.3 and 13.3. For a saga, the mark and the save that finishes the event are one write, and the mark's key turns a second run of the same event into a repeat, acked without being handled (§13.3, P10).
 
-**TTL:** 30-day retention.
+**TTL:** 30-day retention, kept by the cleanup job (§21.1).
 
 ### 14.3 Idempotent Read Model Updates
 
@@ -1145,7 +1153,7 @@ Subscription: { name, streamId?, lastSeen?, createdAt }
 ```
 class SubscriptionManager:
   register(name, options?) → void          // in-memory tracking
-  ensureAllSubscriptions() → string[]      // create missing in DB
+  ensureAllSubscriptions() → string[]      // create the missing ones in the DB (lastSeen null); returns the names it created, [] when none
   get(name) → Subscription | null
   list() → Subscription[]
   advance(name, lastSeenEventId) → void   // idempotent (only forward, by position)
@@ -1162,10 +1170,10 @@ class SubscriptionManager:
 Pull-based catch-up:
 
 1. `listSubscriptions()` — get all subscription cursors.
-2. For each: `loadAll(lastSeen, batchSize)` or `loadStreamAfterEvent(streamId, lastSeen, batchSize)`.
+2. For each: `loadAll(lastSeen, batchSize)` or `loadStreamAfterEvent(streamId, lastSeen, batchSize)`. `batchSize` defaults to 100.
 3. For each event: `handler.handle(event)` → `ackSubscription(name, event.id)`.
 4. On an error the `DeadLetterWriter` decides (§21.2), counting the runs that failed on this event in the cursor's `failedEventId` and `failedAttempts` (the first failure on an event sets them to it and 1, each later one adds 1). `retry` → stop this subscription, and the next run tries the event again. `dead-lettered` → advance the cursor past the event, clearing both, and go on. A successful event clears them too. An early saga event past its window is dead-lettered by the handler, which returns, so the cursor moves past it instead of stopping there: one saga can't hold up the subscription (§13.3, P19).
-5. `hasMore` flag for pagination.
+5. `hasMore` flag for pagination: true when the batch read was full (`batchSize` events), whether or not more remain, so a pass that ends exactly at the last event reports `true` and the next finds nothing.
 
 ### 18.4 BackpressureController
 
@@ -1173,8 +1181,8 @@ Wraps `CronDispatcher` with:
 
 - Time budget (`maxDurationMs` — default 25s for CF Workers).
 - Event budget (`maxEventsPerRun` — default 10K).
-- Per-subscription pass limit (`maxPassesPerSubscription`).
-- Throttle delay between batches.
+- Per-subscription pass limit (`maxPassesPerSubscription` — default 10).
+- Throttle delay between batches (default 0).
 - Progress reporting (events processed, event rate, remaining per subscription).
 
 ---
@@ -1185,7 +1193,7 @@ Wraps `CronDispatcher` with:
 
 Runs periodically (Cron Trigger, or the `worker` role under the `saga-timeouts` lease, §24.4.2):
 
-1. `sagaStore.loadTimedOut(threshold, { maxCount })` — find sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`. Keep each record's `version`.
+1. `sagaStore.loadTimedOut(threshold, { maxCount })` — find sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`, oldest `updated_at` first, at most `maxCount`. Keep each record's `version`.
 2. For each timed-out saga:
    1. A `COMPENSATING` saga whose `now − updatedAt` has reached its saga type's `compensationWindow` (§13.1) is given up on, below, without calling the handler (P20).
    2. Any other `COMPENSATING` saga is resumed, whether or not its saga type has `compensateWhenSagaTimeout`: create a `SagaTimeout` event, with `sagaVersion` = the version the query read → dispatch via `SagaEventHandler.handle()`, which goes on popping the stack from that version (§13.3). It saves no claim and doesn't call `compensateWhenSagaTimeout` again, so the saga is saved only when an entry is popped, and `updatedAt` moves only with progress. A compensation that keeps failing, retryably or not, runs out of window; a saga that keeps making progress never does (P20).
@@ -1241,6 +1249,11 @@ rebuildShards(shardManager, options?) → RebuildAllResult
 
 **Options:** `continueOnError`, `resetIdempotency`, `callHooks`, `batchSize`, `maxPasses`.
 
+- `callHooks` (default true): call steps 1 and 5. `resetIdempotency` (default true): run step 3. `batchSize` (default the CronDispatcher's) and `maxPasses` (default unlimited) bound step 4.
+- `continueOnError` (default false): an event the projection fails on during a rebuild is not retried across runs as catch-up does (§18.3). With false, the rebuild stops there, leaves the cursor before the event, skips step 5, and its `RebuildResult` names the event and the error. With true, the event is dead-lettered at once, whatever the error, and the rebuild goes on.
+- `maxPasses` reached before `hasMore` is false stops the rebuild there, without step 5.
+- `RebuildResult`: `{ projection, eventsProcessed, passes, completed, failedEventId?, error? }`. `completed` is true when step 4 ran until `hasMore` was false, whether or not `callHooks` let step 5 run. `eventsProcessed` counts the events the projection handled; a dead-lettered one is not counted.
+
 ### 20.2 SagaRebuilder
 
 ```
@@ -1275,7 +1288,7 @@ interface DeadLetterStore:
   deleteOld(olderThan) → int
 ```
 
-**TTL:** 30-day retention (D1: scheduled cleanup. DynamoDB: native TTL).
+**TTL:** 30-day retention. The **cleanup job** keeps every retention: at least once a day it calls `processedCommands.deleteOld(now − 7 days)`, `processedEvents.deleteOld(now − 30 days)` and `deadLetters.deleteOld(now − 30 days)`. The builder can change the three periods: `.retention({ commands: Duration, events: Duration, deadLetters: Duration })`, each optional. On Cloudflare it runs in the `scheduled` handler (§26.1), on containers in the `worker` under the `cleanup` lease (§24.4.2). Running it twice at once is harmless.
 
 ### 21.2 DeadLetterWriter
 
@@ -1294,7 +1307,7 @@ onFailure(handlerName, event, error, deliveries) → 'retry' | 'dead-lettered'
 
 The dead letter holds `handlerName`, the event's ID and type, the event as `payload`, the error's code and message, and `attempts` = `deliveries`. The caller then acks or deletes the message, or advances the cursor. The queue's own retry limit must be above `maxDeliveries` (and last the early-event window, §10.5), so the platform never drops a message the framework has not dead-lettered.
 
-**Replay:** `replay(id)` loads the entry, loads its event from the event store by ID (`loadByIds`, §3.2), and hands it to the handler named in the entry, as the queue consumer would. On success the entry is deleted; on failure it stays, with the new error. A handler's idempotency applies as usual, so replaying an event the handler has since marked is a repeat (§14.2). An early saga event dead-lettered after its window (P19) is handled this way once the step before it is saved.
+**Replay:** `replay(id)` loads the entry, loads its event from the event store by ID (`loadByIds`, §3.2), and hands it to the handler named in the entry, as the queue consumer would. On success the entry is deleted; on failure it stays, with the new error. A handler's idempotency applies as usual, so replaying an event the handler has since marked is a repeat (§14.2): the handler does nothing, and the entry is deleted, as on success. An early saga event dead-lettered after its window (P19) is handled this way once the step before it is saved.
 
 An entry with code `SAGA_COMPENSATION_STUCK` (§19.1, P20) has no stored event. `replay(id)` loads its saga and has the saga handler run the compensations still on its stack, newest first, removing each from `compensations` with a versioned save as it succeeds, as compensation does (§13.5). The saga stays `FAILED`. On success the entry is deleted; on failure it stays, with the new error, and the steps that did run are off the stack.
 
@@ -1456,12 +1469,12 @@ One Sequencer runs at a time, under a lease. The lease saves work; correctness c
 ```
 interface LeaseStore:
   acquire(name, holder, ttl) → boolean   // true: this holder holds the lease until now + ttl
-  renew(name, holder, ttl) → boolean     // false: the lease was lost
+  renew(name, holder, ttl) → boolean     // true: still held, now until now + ttl. false: the lease was lost
   release(name, holder) → void
 ```
 
-- **At SQL level:** `acquire` is `INSERT INTO tarodomain_locks (name, holder, expires_at) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at WHERE tarodomain_locks.expires_at < $4 OR tarodomain_locks.holder = EXCLUDED.holder`, with `$3` = now + ttl and `$4` = now, both in epoch milliseconds, and 1 row affected means acquired.
-- **Leased jobs:** the Sequencer (`sequencer`), the CronDispatcher (`cron-dispatcher`, §18.3) and the saga timeout scheduler (`saga-timeouts`, §19.1). Every `worker` replica tries each job on an interval; the one holding the lease runs it.
+- **At SQL level:** `acquire` is `INSERT INTO tarodomain_locks (name, holder, expires_at) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET holder = EXCLUDED.holder, expires_at = EXCLUDED.expires_at WHERE tarodomain_locks.expires_at < $4 OR tarodomain_locks.holder = EXCLUDED.holder`, with `$3` = now + ttl and `$4` = now, both in epoch milliseconds, and 1 row affected means acquired. `renew` is `UPDATE tarodomain_locks SET expires_at = $3 WHERE name = $1 AND holder = $2 AND expires_at >= $4`, with 1 row affected meaning still held. `release` is `DELETE FROM tarodomain_locks WHERE name = $1 AND holder = $2`.
+- **Leased jobs:** the Sequencer (`sequencer`), the CronDispatcher (`cron-dispatcher`, §18.3), the saga timeout scheduler (`saga-timeouts`, §19.1) and the cleanup job (`cleanup`, §21.1). Every `worker` replica tries each job on an interval; the one holding the lease runs it.
 - **A lease saves work; it is not a lock.** A replica that stalls past `expires_at` can run alongside the next holder. Each leased job is correct with two runs overlapping: the Sequencer through the counter row's lock (§24.4.1), catch-up through `processed_events` (§14.2), and the timeout scheduler through the versioned saga save (§9.1).
 
 #### 24.4.3 Wake-up bus
@@ -1536,7 +1549,7 @@ class CloudflareWorker:
 
 - `fetch`: HTTP POST → command dispatch. Also: `GET /health`, `POST /migrate`.
 - `queue`: CF Queue consumer → event dispatch.
-- `scheduled`: Cron trigger → cron catch-up + saga timeout.
+- `scheduled`: Cron trigger → cron catch-up + saga timeout + the cleanup job (§21.1).
 
 **HTTP rules**, for every entry point that takes commands (also §26.4):
 
@@ -1557,12 +1570,12 @@ Moved to Appendix A.2, not maintained. For AWS, use the containers of §26.4.
 
 ### 26.4 Containers
 
-One image runs every part of an application. Its **role** says which, from the `TARODOMAIN_ROLE` environment variable or the first argument:
+One image runs every part of an application. Its **role** says which, from the first argument or, without one, the `TARODOMAIN_ROLE` environment variable. With neither, or a role not in this table, the process exits with a non-zero code before starting anything:
 
 | Role | Runs | Exits |
 |---|---|---|
 | `api` | The HTTP server: `POST` command dispatch, with the same `x-request-id`, `x-command-id` and answer rules as §26.1, and `GET /health`. | Never |
-| `worker` | Long-polls the wake-up queue and dispatches events (§24.4.3). On intervals, under leases (§24.4.2): the Sequencer, the CronDispatcher and the saga timeout scheduler. Serves `GET /health`. | Never |
+| `worker` | Long-polls the wake-up queue and dispatches events (§24.4.3). On intervals, under leases (§24.4.2): the Sequencer, the CronDispatcher, the saga timeout scheduler and the cleanup job (§21.1). Serves `GET /health`. | Never |
 | `migrate` | `provider.initialize()`: applies the revisions its adapter's migrations have and the database lacks, recording each in `schema_revision` (§27.4). | `0` when done, non-zero on failure |
 
 ```
@@ -1572,7 +1585,7 @@ class ContainerEntryPoint:
 ```
 
 - **`GET /health`:** `200` with `{ "status": "ok", "role": "<role>" }` when the database answers, `503` with `"status": "unavailable"` when it doesn't. It runs no migration and takes no lease.
-- **Port:** the `PORT` environment variable, default `8080`. The `worker` serves only `/health`.
+- **Port:** the `PORT` environment variable, default `8080`. The `worker` serves only `/health`: any other request gets `404`, and no command is dispatched.
 - **Deploying:** run `migrate` once per release, before the new `api` and `worker` replicas start. Any number of `api` and `worker` replicas may run: the lease decides which worker runs each background job, and FIFO message groups keep one correlation ID on one worker at a time.
 - **Wake-up queue:** an SQS FIFO queue, one message group per correlation ID (§24.4.3). Set its visibility timeout above the longest event handling, so a message is not handed to a second worker while the first still has it.
 
@@ -1689,6 +1702,14 @@ CorrelationTrace.buildTree(entries) → CausationTreeNode
 CorrelationTrace.formatTree(tree) → string  // human-readable
 ```
 
+```
+CorrelationTraceEntry: { eventId, eventType, streamId, position, causationId, commandCausationId, occurredAt }   // loadByCorrelationId, in position order
+CausationTreeNode: { kind: 'root' | 'command' | 'event', id, eventType?, children: CausationTreeNode[] }
+```
+
+- `trace` returns the correlation ID's events, one entry each.
+- `buildTree` returns a `root` node whose `id` is the correlation ID. Each distinct `causationId` of the entries is a `command` node with that ID, since an event's cause is the command that raised it. A command node hangs under the `event` node whose ID is its events' `commandCausationId`, or under the root when that is null or not among the entries. Each event hangs under its command node, or under the root when its `causationId` is null. Children are in the position order of their first event.
+- `formatTree`'s text is for people and has no fixed form.
 ---
 
 ## 29. Validation
@@ -1697,13 +1718,15 @@ CorrelationTrace.formatTree(tree) → string  // human-readable
 
 `FrameworkValidator` runs during `build()`:
 
-- No duplicate aggregate/command/saga/projection registrations.
+- No duplicate aggregate/command/saga/projection registrations, and no event type registered twice. `build()` reports these, whatever registration call came first.
 - State-mode aggregates have `stateRepositoryFactory`.
 - Sagas have at least one `startsWhen` handler.
 - Sagas declare `steps`, and every event a `continueWhen`, `compensateWhen` or `completedWhen` handler takes has a step in `stepOf` (§13.1). A saga type that breaks this fails the build with `SAGA_STEPS_UNDECLARED`, not a warning (P9).
 - A saga type's `compensationWindow` is longer than its timeout (§13.1). One that isn't fails the build with `INVALID_CONFIGURATION` (P20).
 - Projections have at least one `on[EventName]` handler.
 - All referenced event types are registered in `EventRegistry`.
+
+Every check above is an error. The issue codes: a duplicate event type `DUPLICATE_EVENT_REGISTRATION`; any other duplicate registration `INVALID_CONFIGURATION`; a state-mode aggregate without its factory `MISSING_DEPENDENCY`; a saga without `startsWhen` `INVALID_CONFIGURATION`; undeclared steps `SAGA_STEPS_UNDECLARED`; a short `compensationWindow` `INVALID_CONFIGURATION`; a projection without a handler `INVALID_CONFIGURATION`; an unregistered event type `UNKNOWN_EVENT_TYPE`. The one warning: an event type registered but used by no aggregate, projection or saga.
 
 **Errors** → `build()` checks everything first, then throws one error listing every issue, each with its own code and the registration it is about. The error's code is the issues' code when they all share one (`SAGA_STEPS_UNDECLARED` when that is the only fault), otherwise `INVALID_CONFIGURATION`.
 **Warnings** → logged (non-blocking).
@@ -1712,9 +1735,9 @@ CorrelationTrace.formatTree(tree) → string  // human-readable
 
 `DispatchGuard` validates at dispatch time:
 
-- `validateCommand(command)` — handler exists.
-- `validateEvent(event)` — event type registered.
-- `validateProjectionDispatch(projectionName, event)` — projection has handler (configurable: skip/warn/strict).
+- `validateCommand(command)` — handler exists, else `COMMAND_HANDLER_NOT_REGISTERED`.
+- `validateEvent(event)` — event type registered, else `UNKNOWN_EVENT_TYPE`.
+- `validateProjectionDispatch(projectionName, event)` — projection has handler (configurable): `skip` (the default, as §12.1 does) skips and marks the event; `warn` does so and logs a warning; `strict` throws `MISSING_EVENT_HANDLER`, which is not retryable, so the event is dead-lettered (§21.2).
 
 ### 29.3 Type-Level Helpers (G7)
 
