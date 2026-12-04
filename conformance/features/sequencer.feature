@@ -10,12 +10,18 @@ Feature: Sequencer
   or eventual.
 
   @sequencer.positions-in-commit-order
-  Scenario: Positions follow commit order, not the order seq values were taken
-    Given two appends that take their seq in one order
-    And commit in the other order
-    When the Sequencer runs
-    Then the events get positions in commit order
+  Scenario Outline: A position is given only after its append commits, never below one already given
+    Given append A takes its seq before append B
+    And B commits before A
+    When <runs>
+    Then <positions>
+    And no event got a position before its append committed
     And no reader sees position p + 1 before position p
+
+    Examples:
+      | runs                                                                       | positions                                                       |
+      | the Sequencer runs after B commits and before A commits, then again after A | B gets position p in the first run, and A gets p + 1 in the second |
+      | the Sequencer runs once, after both have committed                         | A gets position p and B gets p + 1, in the order they were inserted |
 
   @sequencer.overlapping-runs
   Scenario: Two overlapping Sequencer runs still give each event one position

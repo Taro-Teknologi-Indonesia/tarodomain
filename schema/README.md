@@ -32,7 +32,7 @@ A `kind`, `nullable`, `primary_key` or `unique` value that differs between the p
 
 An adapter checks a database before using it if the database already has tables the adapter's own migrations didn't create. Another adapter, in any language, may have made them:
 
-1. Read the highest `revision` in `tarodomain_schema_revision`. A revision newer than the adapter knows stops it with `SCHEMA_MISMATCH` (§22.2).
+1. Read the highest `revision` in `tarodomain_schema_revision`. A revision newer than the adapter knows stops it with `SCHEMA_MISMATCH` (§22.2). A database with TaroDomain tables but no `tarodomain_schema_revision` is from before revision 3: it is at revision 2 when `tarodomain_sagas.version` exists, and at 1 otherwise. Revision 3's migration then inserts the rows for 1, 2 and 3.
 2. Read back the tables and compare them with `model.json` at that revision, through the adapter's own map from kind to type and its position model. A missing or extra table or column, or a different type, nullability, key or index, stops it with `SCHEMA_MISMATCH`, naming the table and column.
 3. If they match, apply the revisions the database lacks, as `initialize()` does.
 

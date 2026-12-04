@@ -18,7 +18,8 @@ Feature: Event store
     When the stream is loaded with loadStream
     Then the events come back in version order
     And each has its id, eventName, eventVersion, correlationId, causationId, metadata, occurredAt and business fields
-    And loadStream from a given version returns only the events from that version on
+    And loadStream from version n returns only the events after version n, from n + 1 on
+    And loadStream with no version returns the whole stream
 
   @event-store.stream-id-convention
   Scenario: An aggregate's stream ID is its type and its UUID
@@ -101,7 +102,7 @@ Feature: Event store
 
     Examples:
       | read                                          | events    |
-      | loadStream for the stream from version 1      | E1 and E2 |
+      | loadStream for the stream from version 1      | E2 and E3 |
       | loadAll from E1                               | E2 and E3 |
       | loadStreamAfterEvent for the stream, after E1 | E2 and E3 |
 

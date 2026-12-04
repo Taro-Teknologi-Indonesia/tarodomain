@@ -89,18 +89,18 @@ Feature: Saga event handler
       | FAILED       | a compensateWhen event | it throws SagaAlreadyCompletedError (SAGA_ALREADY_COMPLETED) |
 
   @saga.unhandled-event-ignored
-  Scenario Outline: An event no handler takes is ignored by a stored saga
+  Scenario Outline: An event no handler takes is ignored by a stored saga, with no write
     Given a saga type with no handler for event X
     And <saga>
     When the saga handler handles X
     Then <outcome>
 
     Examples:
-      | saga                                                   | outcome                                                                                       |
-      | a RUNNING saga just started, whose currentStep is null | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
-      | a RUNNING saga whose currentStep is "debit"            | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
-      | a COMPENSATING saga                                    | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
-      | no saga stored for X's saga ID                         | it throws SagaNotStartedError (SAGA_NOT_STARTED)                                              |
+      | saga                                                   | outcome                                                                                         |
+      | a RUNNING saga just started, whose currentStep is null | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked          |
+      | a RUNNING saga whose currentStep is "debit"            | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked          |
+      | a COMPENSATING saga                                    | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked          |
+      | no saga stored for X's saga ID                         | the handler skips X, as for any event that starts no saga: no saga is created and X is acked    |
 
   @saga.handler-priority
   Scenario Outline: When an event matches handlers of two kinds, the higher kind runs

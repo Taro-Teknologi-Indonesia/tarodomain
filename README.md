@@ -215,6 +215,8 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 
 **Validation:** As for events, with `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID` and `INVALID_COMMAND_CAUSATION_ID`.
 
+**Immutable:** a command is frozen, with everything it holds, when it is dispatched (§4.2) or rehydrated, as an event is (§2.1).
+
 **ID:** a fresh UUIDv7 when not provided, as for events, except for a command a saga creates. That command gets an ID derived from the saga type, the event the saga is handling, the command's index and the event's `occurredAt`, so handling the same event again, after a redelivery or a save conflict, makes the same IDs, and the command pipeline drops the resent commands as duplicates (§14.1, P2):
 
 1. `name` = the UTF-8 bytes of `"<sagaType>/<eventId>/<index>"`. `eventId` is the event's `id` in lower-case canonical form; `index` is the command's 0-based position in the list the handler returns, in decimal.
@@ -292,10 +294,10 @@ Values are stored in lower case, so equality ignores case. An invalid UUID throw
 5. Load stream after a specific event ID, in position order (for subscription cursors).
 6. Manage subscription cursors (create, read, advance, delete, list).
 
-**Position** (P4): every event in the store has a `position`, an integer that increases in the order the events' appends commit. Loaded events carry it. Global and catch-up reads (`loadAll`, `loadStreamAfterEvent`) order by position and read only events that have one. An event ID cannot order these reads: an event takes its UUIDv7 ID when it is raised (§2.1), and its append commits later, so two commands can take IDs in one order and commit in the other. A reader that had moved past the later ID would never read the event that committed after it. A position is given when the append commits, or after it, and never below a position a reader can already see, so an event that commits late still lands after the cursor.
+**Position** (P4): every event in the store has a `position`, an integer given only after the event's append has committed, and higher than every position given before it. Loaded events carry it. Global and catch-up reads (`loadAll`, `loadStreamAfterEvent`) order by position and read only events that have one. An event ID cannot order these reads: an event takes its UUIDv7 ID when it is raised (§2.1), and its append commits later, so two commands can take IDs in one order and commit in the other. A reader that had moved past the later ID would never read the event that committed after it. A position is given when the append commits, or after it, and never below a position a reader can already see, so an event that commits late still lands after the cursor.
 
 - **Within a stream** the version orders events too, and positions agree with it: version `n + 1` commits after version `n` (§7.3), so it has the higher position.
-- **How a store gives positions** is the provider's (§24.3, §24.4.1): the order must be the commit order, not the order IDs or sequence values were taken.
+- **How a store gives positions** is the provider's (§24.3, §24.4.1). Under one writer, the order is commit order (§24.3). A Sequencer gives each run's newly committed events the next positions, in the order they were inserted (§24.4.1): two appends that both committed before a run get positions in insert order, and one that commits after a run gets a position above every one that run gave. Either way, no event gets a position before its append commits, and never one below a position already given, which is what a reader needs. The order IDs were taken in never decides it.
 
 **Stream ID conventions:**
 
@@ -308,11 +310,13 @@ Values are stored in lower case, so equality ignores case. An invalid UUID throw
 ```
 interface EventStoreAdapter:
   appendToStream(streamId, events[], expectedVersion) → AppendResult
-  loadStream(streamId, fromVersion?, maxCount?) → SerializedEvent[]
+  loadStream(streamId, fromVersion?, maxCount?) → SerializedEvent[]  // stream_version > fromVersion (default 0), in version order
   loadStreamAfterEvent(streamId, afterEventId?, maxCount?) → SerializedEvent[]  // position > afterEventId's
+  loadStreamAfterPosition(streamId, position, maxCount?) → SerializedEvent[]  // position > position; for catch-up (§18.1)
   loadAll(fromEventId?, maxCount?) → SerializedEvent[]  // position > fromEventId's, ordered by position
+  loadAllAfterPosition(position, maxCount?) → SerializedEvent[]  // position > position, ordered by position; for catch-up (§18.1)
   loadByCorrelationId(correlationId) → SerializedEvent[]
-  loadByIds(eventIds[]) → SerializedEvent[]  // in the order given; for the wake-up bus (§24.4.3)
+  loadByIds(eventIds[]) → SerializedEvent[]  // in the order given, IDs not in the store left out; for the wake-up bus (§24.4.3)
   streamExists(streamId) → boolean
   getStreamVersion(streamId) → int  // 0 for a stream with no events
   getStreamMetadata(streamId) → StreamMetadata | null
@@ -323,6 +327,14 @@ interface EventStoreAdapter:
   deleteSubscription(name) → void
   listSubscriptions() → Subscription[]
 ```
+
+```
+AppendResult: { streamId, version, events: EventRef[] }   // version: the stream's version after the append; events in append order (EventRef, §4.2)
+```
+
+- **Every from or after argument is exclusive**: a read returns the events after it. `loadStream(id, 3)` returns version 4 on, and `loadStream(id)` the whole stream, which is how a repository loads the events after its snapshot's version (§6.2).
+- **An `afterEventId` or `fromEventId` not in the store** throws `EVENT_LOAD_FAILED`, with the ID in its context. A read never treats an unknown event as the start of the stream.
+- **`maxCount`** limits a read to the first `maxCount` events it would return. Without it a read returns every event.
 
 ### 3.3 EventStore Wrapper
 
@@ -338,7 +350,7 @@ Maps `(eventType, version)` → factory function. Handles:
 
 - `register(eventClass, { version, factory? })` — register an event type.
 - `registerUpcaster(eventType, fromVersion, toVersion, upcasterFn)` — register a version transform.
-- `deserialize(serialized)` — apply upcasters → call factory → return typed event.
+- `deserialize(serialized)` — apply upcasters → call factory → return typed event. An event type not registered throws `UNKNOWN_EVENT_TYPE`; a registered type whose stored version is not registered and has no upcasters leading to a registered version throws `EVENT_VERSION_MISMATCH`.
 - `knows(eventType, version?)` — check if registered. Without a version: true when any version of the type is registered. With one: true when that version is registered, or upcasters lead from it to a registered version.
 
 **Upcaster pipeline:** Events stored as v1.0.0. Latest registered is v1.2.0.
@@ -421,7 +433,7 @@ Maps command classes to handlers. Also maps command type names to classes (for d
 | Method | Visibility | Description |
 |---|---|---|
 | `raise(event)` | protected | Apply event to state + queue for persistence. Enriches with execution context if set. |
-| `loadFromHistory(events[], snapshotVersion?)` | public | Replay events from store. Does NOT queue. |
+| `loadFromHistory(events[], snapshotVersion?)` | public | Replay events from store. Does NOT queue. With `snapshotVersion`, the version is set to it first; each event then adds 1. |
 | `getUncommittedChanges()` | public | Return copy of uncommitted events. |
 | `markChangesAsCommitted()` | public | Clear uncommitted buffer. |
 | `toSnapshot()` | public | Extract business state for snapshot. |
@@ -470,19 +482,19 @@ If the handler throws, nothing changes: the version stays, and the event is not 
 
 ### 5.5 Execution Context
 
-Links events to commands via tracing IDs. Set by the pipeline before `handle()`, cleared after.
+Links events to commands via tracing IDs. The pipeline runs `handle()` inside `ExecutionContext.run` (§11.1), so the context is set for the handler, and the enclosing context is back after it.
 
 ```
-ExecutionContext.set({ correlationId: command.correlationId, causationId: command.id, commandCausationId: command.causationId })
+ExecutionContext.run({ correlationId: command.correlationId, causationId: command.id, commandCausationId: command.causationId }, () => handler.handle(command))
 // → repo.load() sets context on aggregate instance
 // → aggregate.raise() enriches events with context
 // → repo.save() appends enriched events
-ExecutionContext.clear()
+// → the enclosing context is back, whether handle returned or threw
 
-ExecutionContext.run(context, work)  // scoped: set → work → the enclosing context is back
+ExecutionContext.set(context) / ExecutionContext.clear()  // unscoped, for code outside a pipeline such as a test; a pipeline never calls them
 ```
 
-Its IDs must be UUIDs: `correlationId` (`INVALID_CORRELATION_ID`), and `causationId` and a non-null `commandCausationId` (`INVALID_CAUSATION_ID`). The pipeline clears the context after the handler whether it returned or threw, and `run` brings the enclosing context back whether `work` returned or threw, so a failed dispatch never leaves its context for the next one.
+Its IDs must be UUIDs: `correlationId` (`INVALID_CORRELATION_ID`), and `causationId` and a non-null `commandCausationId` (`INVALID_CAUSATION_ID`). `run` brings the enclosing context back whether `work` returned or threw, so a failed dispatch never leaves its context for the next one, and a nested dispatch leaves the outer command's context as it was. A pipeline that cleared the context instead would leave a saga's outer command without one after its nested command.
 
 **Storage:** The context lives in the Kernel's request-scoped context storage, never in a plain module-level variable. The storage is pluggable:
 
@@ -583,11 +595,13 @@ interface SnapshotStoreAdapter:
   save(input: SnapshotInput) → void           // idempotent upsert
   loadLatest(sourceUuid, sourceType) → Snapshot | null
   loadAtVersion(sourceUuid, sourceType, version) → Snapshot | null
-  list(sourceUuid, sourceType, options?) → Snapshot[]
+  list(sourceUuid, sourceType, options?) → Snapshot[]  // newest first (source_version descending)
   deleteAll(sourceUuid, sourceType) → void
   deleteBefore(sourceUuid, sourceType, version) → int  // count deleted
   count(sourceUuid, sourceType) → int
 ```
+
+**Lists.** Every store's list method (`list` here and in §14.1 and §21.1, `loadByStatus` and `loadTimedOut` in §9.1) takes `options: { maxCount?, offset? }`: it skips `offset` rows (default 0) and returns at most `maxCount` (default 100), in the order its comment names.
 
 ### 8.2 Snapshot Types
 
@@ -611,8 +625,8 @@ interface SagaStoreAdapter:
   loadByCorrelationId(sagaType, correlationId) → SagaRecord | null  // sagaId = correlationId
   complete(sagaType, sagaId) → void                // partial update, bumps version, idempotent
   fail(sagaType, sagaId, reason, expectedVersion?) → void  // partial update, bumps version, idempotent; versioned when expectedVersion is given
-  loadByStatus(status, options?) → SagaRecord[]   // ordered by updated_at ASC
-  loadTimedOut(beforeTime, options?) → SagaRecord[]  // status IN (RUNNING, COMPENSATING)
+  loadByStatus(status, options?) → SagaRecord[]   // ordered by updated_at ASC; options { sagaType?, maxCount?, offset? }
+  loadTimedOut(beforeTime, options?) → SagaRecord[]  // status IN (RUNNING, COMPENSATING), updated_at < beforeTime, oldest first; options { sagaType?, maxCount? }
   delete(sagaType, sagaId) → void
   count(sagaType?, status?) → int
 ```
@@ -620,7 +634,7 @@ interface SagaStoreAdapter:
 **Versioned save.** `save` writes only if the stored version equals `expectedVersion`. A saga with no row has version 0, so a new saga is saved with `expectedVersion = 0`, and a successful save stores `expectedVersion + 1`. A different stored version (including a row that already exists when `expectedVersion = 0`) is a conflict: nothing is written, and `save` throws `OptimisticConcurrencyError` (code `OPTIMISTIC_CONCURRENCY`, category `concurrency`, retryable) with `sagaType`, `sagaId`, `expectedVersion` and `actualVersion` in its context. Last-writer-wins upserts are not allowed: two runs that load the same saga and both save would lose one run's transition (P1).
 
 - **At SQL level:** a new saga is `INSERT INTO sagas (..., version) VALUES (..., 1)`, and a primary-key violation is a conflict. An existing saga is `UPDATE sagas SET ..., version = version + 1 WHERE saga_type = ? AND saga_id = ? AND version = ?`, and 0 rows affected is a conflict.
-- **`complete` and `fail`** set the status (and `completedAt` or `failureReason`) and bump the version by 1, so a run that loaded the saga before them conflicts on its next save. On a saga that already has that status they change nothing.
+- **`complete` and `fail`** set the status (and `completedAt` or `failureReason`) and bump the version by 1, so a run that loaded the saga before them conflicts on its next save. On a saga that already has that status they change nothing. On a saga with the other terminal status they change nothing and throw `SagaAlreadyCompletedError`, and on one that isn't stored, `SagaNotStartedError`. `fail` with `expectedVersion` checks the version first.
 - **`fail` with `expectedVersion`** writes only if the stored version equals it, like `save`, and otherwise throws the same `OptimisticConcurrencyError`. The timeout scheduler uses it (§19.1, P11).
 
 ### 9.2 Saga Record
@@ -630,7 +644,9 @@ SagaSaveInput: { sagaId, sagaType, correlationId, state, status, currentStep, co
 SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }   // startedAt: set by the first save, never changed by a later save, complete or fail; the compensating and late-step IDs derive from it (§2.2)
 ```
 
-`currentStep` is the last step whose outcome the saga saved (§13.1), so a handler loading the saga can tell an early event from one it can handle (§13.3, P9).
+`currentStep` is the last step whose outcome the saga saved (§13.1), so a handler loading the saga can tell an early event from one it can handle (§13.3, P9). The save that finishes an event sets it to `stepOf(event)` when a `continueWhen` or `completedWhen` handler handled that event on a `RUNNING` saga. The starting event, a `compensateWhen` event and a late step (§13.2) leave it as it was.
+
+`failureReason` is set when compensation begins, by the save that makes the saga `COMPENSATING`: the `eventName` of the `compensateWhen` event, or `timeout` for a `SagaTimeout`. The saga keeps it when it becomes `FAILED`. A saga whose stack is empty goes straight to `FAILED` with that reason, and a saga failed without compensating has the reason `fail` was given (§19.1).
 
 `compensations` is the compensation stack (§13.5, P7): a JSON array of step names, oldest first, in its own column, `sagas.compensations`, not inside `state`. The framework owns it and user state never holds it. An empty stack is `[]`.
 
@@ -683,7 +699,7 @@ Implements `SubscribableEventBus`:
 Separate worker that consumes from the queue:
 
 1. Receive `MessageBatch<SerializedEvent>`.
-2. For each message: `EventRegistry.deserialize(body)` → `DomainEvent`.
+2. For each message: `EventRegistry.deserialize(body)` → `DomainEvent`. A body that doesn't deserialize (`SERIALIZATION_ERROR`, or `UNKNOWN_EVENT_TYPE` or `EVENT_VERSION_MISMATCH`, §3.4) goes to step 5 as a failure, with `handlerName` `$consumer`, the body's `event_id` (a fresh UUIDv7 when it has no valid one), its `event_type` (`''` when it has none) and the raw body as `payload`.
 3. `inMemoryEventBus.publish(event)` — dispatch to projections/sagas.
 4. `message.ack()` — success.
 5. On failure: the `DeadLetterWriter` decides (§21.2), given the error and `message.attempts`. `retry` → `message.retry({ delaySeconds })`, with the consumer's `retryDelaySeconds` (default 30); `dead-lettered` → `ack()`. A message is never left unacked and unretried: on Cloudflare Queues that counts as delivered.
@@ -705,11 +721,11 @@ Separate worker that consumes from the queue:
 2. Inside retry:
    1. Idempotency check: `commandIdempotency.exists(commandId)`; a processed command is a repeat (§14.1), and nothing below runs.
    2. `UnitOfWork.begin()` — start transaction.
-   3. `ExecutionContext.set({ correlationId, causationId })`.
+   3. `ExecutionContext.run({ correlationId, causationId, commandCausationId }, …)` opens the command's scope (§5.5); step 4 runs inside it.
    4. `handler.handle(command)` — load aggregate, execute, save.
       - `repo.save()` → `eventStore.appendToStream()` (collected by `TransactionalDB`).
       - `eventBus.publishAll()` (`InMemoryEventBus` — synchronous, collected by `TransactionalDB`).
-   5. `ExecutionContext.clear()`.
+   5. The scope ends: the enclosing context is back, whether the handler returned or threw.
    6. Mark: the `processed_commands` row for the command, collected by the unit of work (§14.1, P17).
    7. `UnitOfWork.commit()` — all writes atomic.
    8. On failure: `UnitOfWork.rollback()` — discard all writes.
@@ -728,11 +744,11 @@ Separate worker that consumes from the queue:
 2. Inside retry:
    1. Idempotency check: `commandIdempotency.exists(commandId)`; a processed command is a repeat, and nothing below runs.
    2. `UnitOfWork.begin()`.
-   3. `ExecutionContext.set()`.
+   3. `ExecutionContext.run(…)` opens the command's scope, as in §11.1.
    4. `handler.handle(command)`.
       - `repo.save()` → `eventStore.appendToStream()` (collected by the unit of work).
       - `eventBus.publishAll()` (`QueueEventBus`): while a unit of work is active the events are held, not enqueued.
-   5. `ExecutionContext.clear()`.
+   5. The scope ends, as in §11.1.
    6. Mark: the `processed_commands` row for the command (§14.1), collected by the unit of work.
    7. `UnitOfWork.commit()`: the events and the mark are one atomic write (a transaction, or one D1 batch).
    8. After the commit: enqueue the held events.
@@ -740,7 +756,7 @@ Separate worker that consumes from the queue:
 
 **The append and the mark are one write** (P3). If they were two writes, a run that crashed after the append and before the mark would leave events and no mark, and the client's retry, with the same command ID, would pass the check and append the events again. In one write a crash leaves both or neither. Two runs of the same command that both pass the check race on `processed_commands`' primary key: the second commit fails on the key, writes nothing, and the run treats the command as a repeat, as the check in step 2.1 does.
 
-**Publish after commit.** The bus never publishes an event that did not commit, so a rolled-back attempt, or one that lost the race on the mark, sends nothing. If the enqueue in step 8 fails, or the run dies before it, the events are in the store and the cron dispatcher catches up (§18.3).
+**Publish after commit.** The bus never publishes an event that did not commit, so a rolled-back attempt, or one that lost the race on the mark, sends nothing. If the enqueue in step 8 fails, or the run dies before it, the events are in the store and the cron dispatcher catches up (§18.3). A failed enqueue is logged, not thrown: the dispatch answers `processed` with the committed events, since the command took effect and a client's retry would only be a duplicate.
 
 The unit of work here holds the append and the mark only: projections and sagas run later, in the queue consumer (§10.5), each with its own idempotency (§14.2).
 
@@ -779,7 +795,7 @@ interface UnitOfWork:
   commit() → void   // execute all collected writes atomically
   rollback() → void  // discard all collected writes
   isActive → boolean
-  execute(work) → T  // convenience: begin → work → commit/rollback
+  execute(work) → T  // convenience: begin → work → commit/rollback; inside an active unit it joins it, runs work, and leaves commit and rollback to the unit's owner
 ```
 
 **TransactionalDatabase (D1):** Proxy that collects writes (`prepare().run()` → collected, `prepare().all()` → immediate read, `batch()` → collected). On `commit()`, all collected statements executed in one `db.batch()`.
@@ -798,7 +814,7 @@ class ConcurrencyChecker:
   computeDelay(attempt) → int  // attempt counts from 0: min(initialMs * multiplier^attempt, maxMs), then ±10% jitter
 ```
 
-Default: 3 retries, 10ms → 20ms → 40ms backoff, ±10% jitter.
+Defaults: `maxRetries` 3, `initialMs` 10, `multiplier` 2, `maxMs` 1000: 10ms → 20ms → 40ms backoff, ±10% jitter.
 
 **Inside an active unit of work** (P16), `withRetry` runs `operation` once and rethrows a conflict unchanged: it retries only when it is outside every unit of work, or began the active one. The outermost `withRetry` rolls the whole attempt back and runs it again. This holds for the pipelines' `withRetry` (§11.1, §11.2) and the saga handler's (§13.3).
 
@@ -871,13 +887,13 @@ interface ProcessedEventStore:
 - **Declared steps are checked** (P9): building the app (§25.1, §29.1) fails with a configuration error, code `SAGA_STEPS_UNDECLARED`, when a saga type declares no `steps`, when an event that one of its `continueWhen`, `compensateWhen` or `completedWhen` handlers takes has no step in `stepOf`, or when `stepOf` names a step that is not in `steps`. The error names the saga type and each event at fault. The starting event and `SagaTimeout` need no step. Without the check, an undeclared event would never be early, and P9 would come back unnoticed.
 - `earlyEventWindow: Duration` — declared once per saga type, beside `steps` and `stepOf`; default 15 minutes. How long an early event is retried before it is dead-lettered (§13.3, P19).
 - `compensationWindow: Duration` — declared once per saga type; by default the longer of 24 hours and twice its timeout (§19.3). How long the timeout scheduler keeps resuming a `COMPENSATING` saga after its last save before it gives up on it (§19.1, P20). A window no longer than the timeout fails the build with `INVALID_CONFIGURATION`, since the scheduler would give up on every compensating saga it found.
-- `failureReason: string | null` — set when `FAILED`.
+- `failureReason: string | null` — set when compensation begins, or when the saga fails without compensating (§9.2).
 - `compensations: CompensationStack` — LIFO stack of step names, saved with the saga (§13.5, P7).
 
 **`handle(event)` flow:**
 
 1. If terminal (`COMPLETED`/`FAILED`) → throw `SagaAlreadyCompletedError`, except a `continueWhen` or `completedWhen` event for a `FAILED` saga: that is a late step, handled as in §13.2 (P14).
-2. Find handlers via convention (priority: `completedWhen` > `compensateWhen` > `continueWhen` > `startsWhen`).
+2. Find the handler via convention. With no saga stored, only a `startsWhen` handler is looked for. With a saga stored, the priority is `completedWhen` > `compensateWhen` > `continueWhen`, and `startsWhen` is taken only when none of those takes the event (→ `SagaAlreadyStartedError`, §13.2). An event that both starts a saga and continues one therefore starts it when none is stored, and continues it otherwise.
 3. If no handler found:
    - No saga stored for this saga ID → throw `SagaNotStartedError`.
    - A stored saga (`RUNNING` or `COMPENSATING`) → return `[]` (ignored), even one whose `currentStep` is still null.
@@ -936,7 +952,11 @@ Wraps `ProcessManager` as `EventHandler`:
 6. Dispatch commands BEFORE saving state (if dispatch fails, state NOT saved → retry with old state). Inside an active unit of work the order is the other way round: step 7 first, then step 6 (see **Inside a unit of work** below, P18).
 7. Finish the event, in one write (P10): the versioned save `sagaStore.save(input, expectedVersion)`, with the version kept in step 2 (§9.1), and the `processed_events` mark. When the handling ends the saga, the save writes the terminal status in the same statement: `COMPLETED` with `completedAt`, or `FAILED` with `failureReason`. There is no separate `complete()` or `fail()` call.
 
-**Early events** (P9): step 6 dispatches step `i + 1`'s commands before step 7 saves step `i`, so the event that reports on step `i + 1`, its success or its failure, can arrive before the saga has saved step `i`. Handled on the saga as loaded, it would miss step `i`: a failure would compensate without step `i`'s entry on the stack. So, after step 2 loads the saga, the handler checks the event against `currentStep`:
+**An ignored event** (§13.1 step 3) finishes with no write: no save and no mark. It is acked, and handling it again ignores it again.
+
+**An event for an ended saga:** `saga.handle` throws `SagaAlreadyCompletedError` for a `COMPLETED` saga, and for a `FAILED` one when the event is not a late step (§13.2). The handler doesn't let it out. A straggler, such as a second reply to a step of a saga that has since completed, is routine, not a fault: the handler writes nothing, logs it at info level and returns, so the event is acked and never dead-lettered. A `SagaTimeout` for an ended saga returns the same way, and the scheduler has nothing to do (§19.1). `SagaAlreadyStartedError` is not swallowed: a second start for one saga ID is a fault.
+
+**Early events** (P9): step 6 dispatches step `i + 1`'s commands before step 7 saves step `i`, so the event that reports on step `i + 1`, its success or its failure, can arrive before the saga has saved step `i`. Handled on the saga as loaded, it would miss step `i`: a failure would compensate without step `i`'s entry on the stack. So, after step 2 loads the saga, if the saga is `RUNNING`, the handler checks the event against `currentStep`. A `COMPENSATING` or `FAILED` saga moves forward no more and has no early events: whatever `currentStep` is, an event that reports a step's success is a late step (§13.2), and one that reports a failure goes to `compensateWhen`. For a `RUNNING` saga:
 
 - let `n` be the position of `stepOf(event)` in `steps`, and `c` the position of `currentStep` (−1 when it is null);
 - if `n > c + 1`, the event is **early**: the handler throws `SagaEventEarlyError` (code `SAGA_EVENT_EARLY`, category `concurrency`, retryable) with `sagaType`, `sagaId`, `eventStep` and `currentStep` in its context. It writes nothing and does not mark the event;
@@ -953,6 +973,7 @@ Inside a unit of work an event is no longer early because of the nesting: the ha
 
 - a crash leaves both or neither, and a redelivery finds the mark or a saga as it was;
 - when another run has already marked the event, the mark's key rejects the write, nothing is saved, and the run acks the event as a repeat, without handling it again;
+- inside a strong command's unit of work the event was raised in that same unit, so no other run can have marked it. A rejected mark there is thrown as `OptimisticConcurrencyError`: the outermost `withRetry` rolls the unit back and runs the attempt again (P16);
 - **at SQL level:** `UPDATE sagas ... WHERE ... AND version = ?` (or the `INSERT` of a new saga) and `INSERT INTO processed_events (handler_name, handler_instance, event_id) VALUES (?, ?, ?)` in one batch or transaction. 0 rows on the update is a conflict (§9.1); a key violation on the insert is a repeat.
 
 **A `SagaTimeout`** (§19.1, P12) is not stored and never redelivered, so it has no mark. For a `RUNNING` saga the handler runs `compensateWhenSagaTimeout` and, before step 6, claims the saga: it saves it `COMPENSATING` with `expectedVersion = sagaVersion` and dispatches nothing. A conflict there is not retried: the saga moved on, and the error goes to the scheduler, which logs it. After the claim, compensation runs as below, from the claim's version. For a saga already `COMPENSATING` there is no claim, and `compensateWhenSagaTimeout` is not called, so a saga type without one is resumed too: compensation runs as below, from `sagaVersion`, and the first save is the first entry's. A conflict on any of these saves is not retried either (P20).
@@ -999,10 +1020,10 @@ popCompensation() → Command[]           // pop ONE entry, call its factory
 interface CommandIdempotencyStore:
   exists(commandId) → boolean
   markProcessed(commandId, commandType, handlerName, result) → void  // idempotent
-  getResult(commandId) → CommandResult | null   // the first run's result
+  getResult(commandId) → CommandResult | null   // the first run's result; null for an ID not marked, or a mark from before revision 2
   getProcessedAt(commandId) → Date | null
   count(handlerName?) → int
-  list(handlerName, options?) → ProcessedCommand[]
+  list(handlerName, options?) → ProcessedCommand[]  // oldest first (processed_at, then command_id); options as §8.1
   deleteOld(olderThan) → int
 ```
 
@@ -1016,6 +1037,8 @@ CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, event
 
 - the check before dispatch finds the mark: the pipeline reads `getResult(commandId)`;
 - in either mode, the key rejects the mark because another run marked the command first (§11.1, §11.2): the whole unit of work rolls back, with nothing it wrote kept (events, projections, sagas, nested commands), and the pipeline reads that run's result the same way. It is not retried.
+
+A mark written before revision 2 has no result (§27.1): its repeat is answered `duplicate` with `events: []`.
 
 `COMMAND_ALREADY_PROCESSED` may signal a repeat inside the pipeline, for example from an adapter whose insert hit the key, but the pipeline always turns it into the `duplicate` result. It never reaches a caller or an HTTP answer, and it is not retryable: a retry would find the same mark (§22.2).
 
@@ -1098,7 +1121,7 @@ Every `appendToStream` receives `expectedVersion`. The adapter checks:
 - Retries on `OptimisticConcurrencyError` (not on domain/config errors).
 - Exponential backoff: `initialMs * multiplier^attempt`, capped at `maxMs`.
 - Jitter: ±10% random offset.
-- Default: 3 retries, 10ms → 20ms → 40ms.
+- Defaults as §11.5: 3 retries, 10ms → 20ms → 40ms, `maxMs` 1000.
 
 On retry: reload aggregate (gets latest version) → re-execute command → re-save.
 
@@ -1138,15 +1161,16 @@ Persisted with the saga as `["refundWithdrawal", "reverseDeposit"]` (§9.2, P7).
 **Table:** `subscriptions` (PK: `subscription_name`).
 
 ```
-Subscription: { name, streamId?, lastSeen?, createdAt }
+Subscription: { name, streamId?, lastSeen?, lastPosition, createdAt, failedEventId?, failedAttempts }
 ```
 
 - `streamId = null` → `$all` (global stream).
 - `streamId = "BankAccount-acc-001"` → per-aggregate stream.
 - `streamId = "BankAccount"` → category stream.
-- `lastSeen` = the last processed event's ID. The cursor stores an ID, but it does not compare IDs: catch-up resolves `lastSeen` to that event's position and reads the events with a higher position, in position order (§3.1, P4). `lastSeen = null` reads from the first position.
+- `lastSeen` = the last processed event's ID, and `lastPosition` (`subscriptions.last_position`) its position; `ackSubscription` writes both, reading the position from the event as it acks. Catch-up reads the events with a position above `lastPosition`, in position order (`loadAllAfterPosition`, `loadStreamAfterPosition`, §3.2, P4). A new cursor has `lastSeen` null and `lastPosition` 0, and reads from the first position.
+- **By position, not through the event:** the cursor doesn't need its last event to still exist, so deleting a stream (`deleteStream`) never strands a subscription. A cursor with `lastSeen` set and `lastPosition` 0, written by an adapter that didn't keep positions, resolves `lastSeen` to its event's position once and stores it; when that event is gone, the read throws `EVENT_LOAD_FAILED` naming the subscription, rather than returning nothing.
 - **Not by ID:** reading `event_id > lastSeen` strands an event whose ID is lower than `lastSeen` but whose append committed after the cursor moved past `lastSeen`. No later read returns it.
-- **At SQL level:** `SELECT ... FROM events WHERE position > (SELECT position FROM events WHERE event_id = ?) ORDER BY position LIMIT ?`.
+- **At SQL level:** `SELECT ... FROM events WHERE position > ? ORDER BY position LIMIT ?`, with the cursor's `last_position` (and `AND stream_id = ?`, or `AND stream_category = ?`, for a stream subscription).
 
 ### 18.2 SubscriptionManager
 
@@ -1158,19 +1182,26 @@ class SubscriptionManager:
   list() → Subscription[]
   advance(name, lastSeenEventId) → void   // idempotent (only forward, by position)
   delete(name) → void
-  isCaughtUp(name) → boolean               // loadAll(lastSeen, 1) → 0 events
+  isCaughtUp(name) → boolean               // the read catch-up would make next, with maxCount 1, returns no event
   areAllCaughtUp() → boolean
   getLagReport() → LagReport               // per-subscription status
   reset(name) → void                       // delete + recreate (for rebuild)
   resetAll() → void
 ```
 
+```
+LagReport: { subscriptions: SubscriptionLag[], allCaughtUp }   // in name order
+SubscriptionLag: { name, streamId, lastSeen, lastPosition, caughtUp, failedEventId, failedAttempts }
+```
+
+`isCaughtUp` reads what the subscription reads: the global stream for a `$all` cursor, its own stream or category for a stream subscription. `register`, `get`, `list` and `delete` keep and read cursors as `subscribe`, `getSubscription`, `listSubscriptions` and `deleteSubscription` do (§3.2); `list` is in name order.
+
 ### 18.3 CronDispatcher
 
 Pull-based catch-up:
 
 1. `listSubscriptions()` — get all subscription cursors.
-2. For each: `loadAll(lastSeen, batchSize)` or `loadStreamAfterEvent(streamId, lastSeen, batchSize)`. `batchSize` defaults to 100.
+2. For each: `loadAllAfterPosition(lastPosition, batchSize)` or `loadStreamAfterPosition(streamId, lastPosition, batchSize)` (§18.1). `batchSize` defaults to 100.
 3. For each event: `handler.handle(event)` → `ackSubscription(name, event.id)`.
 4. On an error the `DeadLetterWriter` decides (§21.2), counting the runs that failed on this event in the cursor's `failedEventId` and `failedAttempts` (the first failure on an event sets them to it and 1, each later one adds 1). `retry` → stop this subscription, and the next run tries the event again. `dead-lettered` → advance the cursor past the event, clearing both, and go on. A successful event clears them too. An early saga event past its window is dead-lettered by the handler, which returns, so the cursor moves past it instead of stopping there: one saga can't hold up the subscription (§13.3, P19).
 5. `hasMore` flag for pagination: true when the batch read was full (`batchSize` events), whether or not more remain, so a pass that ends exactly at the last event reports `true` and the next finds nothing.
@@ -1183,7 +1214,13 @@ Wraps `CronDispatcher` with:
 - Event budget (`maxEventsPerRun` — default 10K).
 - Per-subscription pass limit (`maxPassesPerSubscription` — default 10).
 - Throttle delay between batches (default 0).
-- Progress reporting (events processed, event rate, remaining per subscription).
+- Progress reporting, as the run's result:
+
+```
+BackpressureReport: { eventsProcessed, durationMs, eventsPerSecond, stoppedBy, subscriptions: { name, eventsProcessed, passes, hasMore }[] }
+```
+
+`stoppedBy` is `caught-up` when every subscription's last pass had `hasMore` false, `time` or `events` when that budget ended the run, and `passes` when the run ended with a subscription still at `hasMore` after `maxPassesPerSubscription` passes.
 
 ---
 
@@ -1193,14 +1230,14 @@ Wraps `CronDispatcher` with:
 
 Runs periodically (Cron Trigger, or the `worker` role under the `saga-timeouts` lease, §24.4.2):
 
-1. `sagaStore.loadTimedOut(threshold, { maxCount })` — find sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`, oldest `updated_at` first, at most `maxCount`. Keep each record's `version`.
+1. `sagaStore.loadTimedOut(threshold, { sagaType, maxCount })` — find the scheduler's saga type's sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`, oldest `updated_at` first, at most `maxCount`. Keep each record's `version`.
 2. For each timed-out saga:
    1. A `COMPENSATING` saga whose `now − updatedAt` has reached its saga type's `compensationWindow` (§13.1) is given up on, below, without calling the handler (P20).
    2. Any other `COMPENSATING` saga is resumed, whether or not its saga type has `compensateWhenSagaTimeout`: create a `SagaTimeout` event, with `sagaVersion` = the version the query read → dispatch via `SagaEventHandler.handle()`, which goes on popping the stack from that version (§13.3). It saves no claim and doesn't call `compensateWhenSagaTimeout` again, so the saga is saved only when an entry is popped, and `updatedAt` moves only with progress. A compensation that keeps failing, retryably or not, runs out of window; a saga that keeps making progress never does (P20).
    3. For a `RUNNING` saga, check if saga has `compensateWhenSagaTimeout` handler (via routing table).
    4. If yes → create `SagaTimeout` event, with `sagaVersion` = the version the query read → dispatch via `SagaEventHandler.handle()` (§13.3), which claims the saga (below) and compensates it.
    5. If no → `sagaStore.fail(sagaType, sagaId, 'timeout', version)`, a versioned write with the version the query read (§9.1). A conflict means the saga completed or moved on after the query, and the scheduler drops it (P11). A saga type without the handler doesn't compensate on timeout: the entries on the stack stay in `compensations`, unrun, and no dead letter is written.
-3. If handling the `SagaTimeout` throws a retryable error (§22.1), the scheduler logs it and leaves the saga as it is; the next run finds it again if it is still timed out, and resumes it (P11). If it throws a non-retryable one, another run can't succeed, so the scheduler gives up on the saga at once (P20). The query and the handling are not one write, so the saga may have ended or moved on in between: the handler then throws `SagaAlreadyCompletedError`, which is non-retryable, or a conflict, which is retryable. Giving up reloads the saga first, so one that has ended is left as it is.
+3. If handling the `SagaTimeout` throws a retryable error (§22.1), the scheduler logs it and leaves the saga as it is; the next run finds it again if it is still timed out, and resumes it (P11). If it throws a non-retryable one, another run can't succeed, so the scheduler gives up on the saga at once (P20). The query and the handling are not one write, so the saga may have ended or moved on in between: the handler then finds it ended and returns without writing (§13.3), or throws a conflict, which is retryable. Giving up reloads the saga first, so one that has ended is left as it is.
 
 **Giving up** (P20): the scheduler reloads the saga. If it is still `RUNNING` or `COMPENSATING`, it calls `sagaStore.fail(sagaType, sagaId, 'compensation-stuck', version)`, a versioned write with the version it reloaded, and writes a dead letter (§21.1) in the same unit of work (§11.4): `handlerName` the saga type's handler, `eventType` `SagaTimeout`, `eventId` the ID of the `SagaTimeout` it dispatched (a new one when it gave up without dispatching one), `errorCode` `SAGA_COMPENSATION_STUCK`, the error that stopped it, and a payload with `sagaType`, `sagaId` and the step names still on the stack. `fail` leaves `compensations` as it is, so a `FAILED` saga whose stack isn't empty is one whose compensations didn't all run. A conflict, or a saga that has ended, leaves it as it is: it moved on, and a run finds it again if it is still timed out. An operator who has fixed the cause replays the dead letter (§21.2).
 
@@ -1216,7 +1253,7 @@ Synthetic event — NOT stored in event store. Created by scheduler, dispatched 
 SagaTimeout: extends DomainEvent
   - sagaType: string
   - sagaId: string
-  - lastStep: string | null
+  - lastStep: string | null   // the saga's currentStep as the query read it
   - sagaVersion: int   // the version the scheduler's query read; the claim's expectedVersion (§19.1)
   - correlationId = sagaId
 ```
@@ -1225,7 +1262,7 @@ SagaTimeout: extends DomainEvent
 
 ### 19.3 Configurable Timeout
 
-Per saga type — separate `SagaTimeoutScheduler` instances with different `timeoutMs`. Each saga type's `compensationWindow` (§13.1) defaults to the longer of 24 hours and twice its timeout (P20).
+Per saga type — separate `SagaTimeoutScheduler` instances with different `timeoutMs`. Each scheduler handles its own saga type only: it passes `sagaType` to `loadTimedOut`, so a short timeout never times out another type's sagas. Each saga type's `compensationWindow` (§13.1) defaults to the longer of 24 hours and twice its timeout (P20).
 
 ---
 
@@ -1252,6 +1289,7 @@ rebuildShards(shardManager, options?) → RebuildAllResult
 - `callHooks` (default true): call steps 1 and 5. `resetIdempotency` (default true): run step 3. `batchSize` (default the CronDispatcher's) and `maxPasses` (default unlimited) bound step 4.
 - `continueOnError` (default false): an event the projection fails on during a rebuild is not retried across runs as catch-up does (§18.3). With false, the rebuild stops there, leaves the cursor before the event, skips step 5, and its `RebuildResult` names the event and the error. With true, the event is dead-lettered at once, whatever the error, and the rebuild goes on.
 - `maxPasses` reached before `hasMore` is false stops the rebuild there, without step 5.
+- `rebuildAll(projections, options)` rebuilds each projection in the order given, one at a time, with the same options. `RebuildAllResult`: `{ results: RebuildResult[], completed }`, `completed` true when every result is. With `continueOnError` false it stops after the first result that is not completed, and the projections after it have no result. `rebuildShards(shardManager, options)` is `rebuildAll` over the shard manager's projections, in shard order.
 - `RebuildResult`: `{ projection, eventsProcessed, passes, completed, failedEventId?, error? }`. `completed` is true when step 4 ran until `hasMore` was false, whether or not `callHooks` let step 5 run. `eventsProcessed` counts the events the projection handled; a dead-lettered one is not counted.
 
 ### 20.2 SagaRebuilder
@@ -1271,6 +1309,15 @@ rebuildAll(sagaCtors[], options?) → SagaRebuildAllResult[]
 5. Replay each event through the handler.
 6. Saga state reconstructed. Commands NOT dispatched (already executed).
 
+```
+SagaRebuildResult: { sagaType, sagaId, eventsReplayed, status }   // status after the replay; null when the events start no saga, which then stays deleted
+SagaRebuildAllResult: { sagaType, results: SagaRebuildResult[] }
+```
+
+- `rebuildType(sagaCtor)` first collects the IDs of every stored saga of the type (`loadByStatus` for each status, with `sagaType`, page by page), then rebuilds each with `rebuildInstance`, one at a time, in the order collected.
+- `rebuildAll(sagaCtors)` is `rebuildType` for each, in the order given.
+- Step 2 clears the instance's marks only: `deleteByHandler(sagaType, sagaId)` leaves every other saga's.
+
 ---
 
 ## 21. Dead Letter Queue
@@ -1280,7 +1327,7 @@ rebuildAll(sagaCtors[], options?) → SagaRebuildAllResult[]
 ```
 interface DeadLetterStore:
   write(entry: DeadLetterInput) → void
-  list(handlerName, options?) → DeadLetterEntry[]
+  list(handlerName, options?) → DeadLetterEntry[]  // oldest first (created_at, then id); options as §8.1
   get(eventId, handlerName) → DeadLetterEntry | null
   getById(id) → DeadLetterEntry | null
   delete(id) → void
@@ -1320,7 +1367,7 @@ class RetryPolicy:
   withRetry(operation, onAttempt?) → T
 ```
 
-Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter. For retrying a single call in process, such as a store call over a flaky connection. Event delivery is not retried this way (§21.2).
+Defaults: `maxRetries` 3, `initialMs` 100, `multiplier` 2, `maxMs` 5000: 100ms → 200ms → 400ms, ±10% jitter. For retrying a single call in process, such as a store call over a flaky connection. Event delivery is not retried this way (§21.2).
 
 ---
 
@@ -1347,8 +1394,8 @@ Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter. For retrying a sing
 
 `COMMAND_ALREADY_PROCESSED` is a domain code, so it is not retryable. It is never an HTTP answer: the pipeline turns it into a `duplicate` result (§14.1, P5).
 
-**Infrastructure (18 codes):**
-`EVENT_STORE_ERROR`, `EVENT_APPEND_FAILED`, `EVENT_LOAD_FAILED`, `STREAM_NOT_FOUND`, `SNAPSHOT_STORE_ERROR`, `SNAPSHOT_LOAD_FAILED`, `SNAPSHOT_SAVE_FAILED`, `EVENT_BUS_ERROR`, `EVENT_PUBLISH_FAILED`, `EVENT_HANDLER_FAILED`, `SAGA_STORE_ERROR`, `PROJECTION_ERROR`, `PROJECTION_HANDLER_FAILED`, `PROJECTION_IDEMPOTENCY_VIOLATION`, `QUEUE_ERROR`, `SERIALIZATION_ERROR`, `OPERATION_TIMEOUT`, `DEAD_LETTER`.
+**Infrastructure (19 codes):**
+`INTERNAL_ERROR`, `EVENT_STORE_ERROR`, `EVENT_APPEND_FAILED`, `EVENT_LOAD_FAILED`, `STREAM_NOT_FOUND`, `SNAPSHOT_STORE_ERROR`, `SNAPSHOT_LOAD_FAILED`, `SNAPSHOT_SAVE_FAILED`, `EVENT_BUS_ERROR`, `EVENT_PUBLISH_FAILED`, `EVENT_HANDLER_FAILED`, `SAGA_STORE_ERROR`, `PROJECTION_ERROR`, `PROJECTION_HANDLER_FAILED`, `PROJECTION_IDEMPOTENCY_VIOLATION`, `QUEUE_ERROR`, `SERIALIZATION_ERROR`, `OPERATION_TIMEOUT`, `DEAD_LETTER`.
 
 **Configuration (13 codes):**
 `SAGA_STEPS_UNDECLARED`, `SCHEMA_MISMATCH`, `MISSING_EVENT_HANDLER`, `UNKNOWN_EVENT_TYPE`, `DUPLICATE_EVENT_REGISTRATION`, `EVENT_VERSION_MISMATCH`, `COMMAND_HANDLER_NOT_REGISTERED`, `INVALID_CONFIGURATION`, `MISSING_DEPENDENCY`, `AGGREGATE_NOT_REGISTERED`, `PROJECTION_NOT_REGISTERED`, `SAGA_NOT_REGISTERED`, `CIRCULAR_DEPENDENCY`.
@@ -1369,6 +1416,7 @@ abstract class FrameworkError extends Error:
 ```
 
 - `toHttpResponse()`: `body.error` holds `code`, `category`, `message` and `retryable`. It adds `context` for client errors (4xx) only, so server-side details never reach the caller. The `cause` is never included.
+- An error that is not a `FrameworkError` reaches an HTTP caller as `500` with code `INTERNAL_ERROR`, category `infrastructure`, `retryable` true and the message `Internal error`, and nothing of the original error.
 - `toLogEntry()`: logs domain errors as warnings (they are rejections, not faults), everything else as errors.
 - User code may extend the category bases with its own codes, for example `class InsufficientFundsError extends DomainError`.
 
@@ -1399,7 +1447,7 @@ class Container:
 
 - `singleton`: one instance per root container. Cached in root.
 - `transient`: new instance every `resolve()`. No caching.
-- `request`: one instance per scope (child container). Different scopes get different instances.
+- `request`: one instance per scope (child container). Different scopes get different instances. Resolving a `request` binding from the root container throws `INVALID_CONFIGURATION`: the root has no scope to keep it in, and keeping it in the root would share it between requests. A scope resolves `singleton` bindings from the root, so every scope gets the same instance.
 
 **Circular dependency detection:** `resolutionStack` tracks tokens being resolved. Throws `CircularDependencyError` on cycle.
 
@@ -1547,11 +1595,15 @@ class CloudflareWorker:
   get export() → { fetch, queue, scheduled }
 ```
 
-- `fetch`: HTTP POST → command dispatch. Also: `GET /health`, `POST /migrate`.
+- `fetch`: `POST /commands/{commandName}` → command dispatch. Also: `GET /health`, `POST /migrate`.
 - `queue`: CF Queue consumer → event dispatch.
 - `scheduled`: Cron trigger → cron catch-up + saga timeout + the cleanup job (§21.1).
+- **`POST /migrate`** runs `provider.initialize()` (§27.4) and answers `200` with `{ "status": "ok", "revision": <the database's revision> }`, or the error's `toHttpResponse()`. It is open only when the framework was built with a migrate token and the request carries `authorization: Bearer <token>`; otherwise it answers `404`, as for an unknown path.
 
 **HTTP rules**, for every entry point that takes commands (also §26.4):
+
+- **Request:** `POST /commands/{commandName}`, the body a JSON object of the command's business fields (`Content-Type: application/json`). `commandName` is the command's name (§2.2). A name with no registered command is answered `404` with `COMMAND_HANDLER_NOT_REGISTERED`, and a body that isn't a JSON object `400` with `COMMAND_VALIDATION`. Any other path or method is `404`.
+- **Status:** `200` for `processed` and `duplicate` alike. An error is its `toHttpResponse()` (§22.3), with its category's status.
 
 - **Correlation:** the `x-request-id` header sets the command's `correlationId` (§28.2); it must be a UUID (`INVALID_COMMAND_CORRELATION_ID`). Without it the command gets a fresh one, a new trace root (§2.1).
 - **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
@@ -1660,7 +1712,7 @@ The tables change by **revisions**, numbered from 1. `model.json` lists them, th
 
 - **An adapter's migrations** apply the revisions in order, each once, and insert the revision's row into `schema_revision` in the same transaction as its change. A database's revision is its highest row. A released migration never changes: a database that has applied it won't apply it again, so a change would reach new databases only. A fix is the adapter's next migration.
 - **`initialize()`** (§24.1) applies the revisions the adapter has and the database lacks.
-- **Joining a database:** an adapter that finds tables it did not create, by any adapter in any language, reads `schema_revision` and checks the tables against `model.json` through its own map from kind to type before it starts. A revision newer than it knows, or a table, column, key or type that differs, stops it with `SCHEMA_MISMATCH`, naming the table and column. Two adapters can share a database when their maps and position models agree; otherwise each needs its own.
+- **Joining a database:** an adapter that finds tables it did not create, by any adapter in any language, reads `schema_revision` and checks the tables against `model.json` through its own map from kind to type before it starts. A revision newer than it knows, or a table, column, key or type that differs, stops it with `SCHEMA_MISMATCH`, naming the table and column. A database with TaroDomain tables and no `schema_revision` table is from before revision 3: it is at revision 2 when `sagas.version` exists, and at 1 otherwise. The adapter checks it at that revision, and revision 3's migration then inserts the rows for 1, 2 and 3. Two adapters can share a database when their maps and position models agree; otherwise each needs its own.
 
 ---
 
@@ -1690,7 +1742,7 @@ HTTP Request (x-request-id: corr-001)
                   → Saga: completedWhen → COMPLETED
 ```
 
-All events share `correlationId = corr-001`. `causationId` links each event to its cause.
+All events share `correlationId = corr-001`. `causationId` links each event to its cause. `corr-001`, `cmd-001`, `evt-001` … stand for UUIDs: a real `x-request-id` must be one (§26.1).
 
 ### 28.3 CorrelationTrace
 

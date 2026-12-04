@@ -328,7 +328,7 @@
         "§7.1"
       ],
       "problems": [],
-      "summary": "Events appended to a stream load back in version order, from a given version, with every envelope field."
+      "summary": "Events appended to a stream load back in version order with every envelope field; loadStream from version n returns the events after n, and with no version the whole stream."
     },
     {
       "id": "event-store.stream-id-convention",
@@ -436,7 +436,7 @@
         "§3.2"
       ],
       "problems": [],
-      "summary": "loadStream, loadAll and loadStreamAfterEvent return at most maxCount events: the first ones the read would return."
+      "summary": "loadStream, loadAll and loadStreamAfterEvent return at most maxCount events: the first ones the read would return, after the version or event given."
     },
     {
       "id": "event-store.load-by-correlation-id",
@@ -495,7 +495,7 @@
       "problems": [
         "P4"
       ],
-      "summary": "Two appends that take their seq in one order and commit in the other get positions in commit order, and no reader sees position p + 1 before p.",
+      "summary": "A position is given only after its append commits and never below one already given: with a Sequencer run between two commits the earlier commit gets the lower position, and in one run after both they get positions in insert order. No reader sees position p + 1 before p.",
       "only": [
         "sequencer"
       ]
@@ -1482,7 +1482,7 @@
         "§13.1"
       ],
       "problems": [],
-      "summary": "An event the saga type has no handler for is ignored by a stored saga, RUNNING or COMPENSATING, even one just started whose currentStep is null: handle returns [], no command is dispatched, the saga is not saved, and the event is marked and acked. With no saga stored the same event throws SagaNotStartedError."
+      "summary": "An event the saga type has no handler for is ignored by a stored saga, RUNNING or COMPENSATING, even one just started whose currentStep is null: handle returns [], no command is dispatched, nothing is saved or marked, and the event is acked. With no saga stored it is skipped, as §13.3 step 4 says."
     },
     {
       "id": "saga.handler-priority",
