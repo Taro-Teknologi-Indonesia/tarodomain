@@ -48,13 +48,14 @@ Feature: Saga store
     And a run that loaded it at version 2
     When sagaStore.<call> is called for it
     Then the saga is <status> with version 3
+    And it loads with <field>
     And the run's next save with expectedVersion = 2 throws OPTIMISTIC_CONCURRENCY
     But sagaStore.<call> on the saga, now <status>, changes nothing
 
     Examples:
-      | call     | status    |
-      | complete | COMPLETED |
-      | fail     | FAILED    |
+      | call                         | status    | field                   |
+      | complete                     | COMPLETED | completedAt set         |
+      | fail, with reason "timeout", | FAILED    | failureReason "timeout" |
 
   @saga-store.versioned-fail-conflicts
   Scenario: A versioned fail with a stale expectedVersion conflicts
@@ -65,6 +66,26 @@ Feature: Saga store
 
   # --- The saga record -------------------------------------------------------
 
+  @saga-store.started-at-kept
+  Scenario Outline: startedAt is kept by every later write
+    Given a saga that loads with startedAt S after its first save
+    When, later, <write>
+    Then the saga loads with startedAt S
+
+    Examples:
+      | write                                                    |
+      | sagaStore.save is called for it with expectedVersion = 1 |
+      | sagaStore.complete is called for it                      |
+      | sagaStore.fail is called for it with a reason            |
+
+  @saga-store.null-current-step
+  Scenario: A null currentStep saves and loads as null
+    Given a new saga whose currentStep is null
+    When it is saved and loaded
+    Then its currentStep is null
+    And in a SQL store its current_step column holds ''
+    But a saga saved with currentStep "withdraw" loads with currentStep "withdraw"
+
   @saga-store.compensations-round-trip
   Scenario: The compensation stack saves and loads as step names
     Given a saga whose compensations are "reserve-stock" then "charge-card"
@@ -73,6 +94,13 @@ Feature: Saga store
     But a saga saved without entries loads with compensations []
 
   # --- Queries ---------------------------------------------------------------
+
+  @saga-store.load-by-correlation-id
+  Scenario: loadByCorrelationId finds a saga by the correlation ID that is its sagaId
+    Given a saga of type "TransferSaga" saved with sagaId and correlationId C
+    Then loadByCorrelationId("TransferSaga", C) returns it
+    And loadByCorrelationId("OrderSaga", C) returns null
+    And loadByCorrelationId("TransferSaga", another ID) returns null
 
   @saga-store.load-timed-out
   Scenario: loadTimedOut finds RUNNING and COMPENSATING sagas older than the threshold
@@ -88,3 +116,21 @@ Feature: Saga store
     When sagaStore.loadByStatus is called with RUNNING
     Then it returns only the RUNNING sagas
     And they are ordered by updated_at ascending
+
+  @saga-store.load-timed-out-max-count
+  Scenario: loadTimedOut returns at most maxCount sagas
+    Given 5 RUNNING sagas updated before a threshold
+    When sagaStore.loadTimedOut is called with the threshold and maxCount 2
+    Then it returns 2 of them
+
+  # --- delete and count ------------------------------------------------------
+
+  @saga-store.delete-and-count
+  Scenario: count counts sagas by type and status, and delete removes one
+    Given 2 RUNNING and 1 COMPLETED sagas of type "TransferSaga", and 1 RUNNING saga of type "OrderSaga"
+    Then count() returns 4
+    And count("TransferSaga") returns 3
+    And count("TransferSaga", RUNNING) returns 2
+    When delete is called for one of the RUNNING TransferSagas
+    Then load for it returns null
+    And count("TransferSaga", RUNNING) returns 1

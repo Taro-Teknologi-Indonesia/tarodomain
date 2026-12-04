@@ -3,7 +3,8 @@ Feature: Event store
   reached through the EventStoreAdapter (§3.2) and the EventStore wrapper
   (§7.1). An append checks expectedVersion (§7.3, §16.1). Every event has
   a position in commit order, and global and catch-up reads go by position,
-  not by event ID (§3.1, §18.1).
+  not by event ID (§3.1, §18.1). The EventRegistry turns stored events back
+  into typed ones, through upcasters for older versions (§3.4).
 
   Each scenario is one case of cases/cases.json, named by its tag; a port's
   test names the case ID. The runner skips them: none is tagged strong
@@ -18,6 +19,22 @@ Feature: Event store
     Then the events come back in version order
     And each has its id, eventName, eventVersion, correlationId, causationId, metadata, occurredAt and business fields
     And loadStream from a given version returns only the events from that version on
+
+  @event-store.stream-id-convention
+  Scenario: An aggregate's stream ID is its type and its UUID
+    Given a BankAccount aggregate with id "0190a5b2-7c3e-7000-8000-0000000000aa" and uncommitted events
+    When the EventSourcedRepository saves it
+    Then the events are appended to the stream "BankAccount-0190a5b2-7c3e-7000-8000-0000000000aa"
+
+  @event-store.stream-queries
+  Scenario: streamExists, getStreamVersion and getStreamMetadata answer for a stream, and deleteStream removes it
+    Given a stream S with 3 events, and a stream ID T with no events
+    Then streamExists returns true for S and false for T
+    And getStreamVersion returns 3 for S and 0 for T
+    And getStreamMetadata returns metadata for S and null for T
+    When deleteStream is called for S
+    Then streamExists returns false for S
+    And loadStream for S returns no events
 
   # --- Optimistic concurrency (§7.3, §16.1) ----------------------------------
 
@@ -65,6 +82,29 @@ Feature: Event store
     Then it returns that stream's or category's events whose position is after the given event's
     And in position order
 
+  @event-store.no-cursor-reads-from-start
+  Scenario Outline: A read with no cursor starts at the first position
+    Given a store whose only stream holds 3 events, E1 to E3
+    When <read> is called with no cursor
+    Then it returns E1, E2 and E3, in position order
+
+    Examples:
+      | read                                |
+      | loadAll                             |
+      | loadStreamAfterEvent for the stream |
+
+  @event-store.max-count
+  Scenario Outline: maxCount limits a read to the first events it would return
+    Given a store whose only stream holds 5 events, E1 to E5
+    When <read> is called with maxCount 2
+    Then it returns <events>
+
+    Examples:
+      | read                                          | events    |
+      | loadStream for the stream from version 1      | E1 and E2 |
+      | loadAll from E1                               | E2 and E3 |
+      | loadStreamAfterEvent for the stream, after E1 | E2 and E3 |
+
   # --- Other reads (§3.2, §28.3) ---------------------------------------------
 
   @event-store.load-by-correlation-id
@@ -79,6 +119,26 @@ Feature: Event store
     Given stored events A, B and C
     When loadByIds is called with C, A, B
     Then it returns C, A, B in that order
+
+  # --- The EventRegistry and upcasters (§3.3, §3.4) --------------------------
+
+  @event-store.upcasters-chain
+  Scenario: Upcasters run in a chain on read, before the event is deserialized
+    Given the event type "Deposited" registered at version "1.2.0"
+    And an upcaster A from "1.0.0" to "1.1.0" and an upcaster B from "1.1.0" to "1.2.0"
+    And a "Deposited" event stored at version "1.0.0"
+    When the stream is loaded through the EventStore
+    Then A runs on the stored data, then B on A's result
+    And the factory is called with B's result
+    And the event loaded has eventVersion "1.2.0"
+    And the stored event is still at version "1.0.0"
+
+  @event-store.registry-knows
+  Scenario: EventRegistry.knows tells a registered event type from one that isn't
+    Given an EventRegistry with "Deposited" registered at version "1.2.0"
+    Then knows("Deposited") returns true
+    And knows("Deposited", "1.2.0") returns true
+    And knows("Withdrawn") returns false
 
   # --- Subscription cursors (§3.2, §18.1) ------------------------------------
 

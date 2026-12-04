@@ -1,30 +1,131 @@
 Feature: Event envelope
   Every DomainEvent and Command carries an envelope: id, correlationId,
-  causationId and metadata (§2.1, §2.2, §28.1). Provided IDs must be UUIDs.
-  The ExecutionContext (§5.5) fills in correlationId and causationId when
-  an aggregate raises an event (§5.2), and a saga sets them on the commands
-  it dispatches (§13.1, §13.4, §28.2).
+  causationId and metadata (§2.1, §2.2, §28.1). Provided IDs must be UUIDs;
+  missing ones are generated. An event has a name and a version, is frozen
+  once raised, rehydrated or published, and serializes to a SerializedEvent;
+  a command has a name the CommandRegistry finds its class by (§4.3). The
+  ExecutionContext (§5.5) fills in correlationId and causationId when an
+  aggregate raises an event (§5.2), and a saga sets them on the commands it
+  dispatches (§13.1, §13.4, §28.2).
 
   Each scenario is one case of cases/cases.json, named by its tag; a port's
   test names the case ID. The runner skips them: none is tagged strong
   or eventual.
 
-  # --- Validation (§2.1, §2.2) -----------------------------------------------
+  # --- Names and defaults (§2.1, §2.2) ---------------------------------------
 
-  @envelope.invalid-ids-rejected
-  Scenario Outline: A provided envelope ID that isn't a UUID is rejected
-    Given a <message> whose <field> is "not-a-uuid"
-    When it is created
-    Then it is rejected with <code>
+  @envelope.event-name-default-and-override
+  Scenario Outline: An event's eventName is its class name unless its class declares one
+    Given an event class <class> <declaration>
+    When an event of that class is created
+    Then its eventName is "<eventName>"
 
     Examples:
-      | message | field         | code                           |
-      | event   | id            | INVALID_EVENT_ID               |
-      | event   | correlationId | INVALID_CORRELATION_ID         |
-      | event   | causationId   | INVALID_CAUSATION_ID           |
-      | command | id            | INVALID_COMMAND_ID             |
-      | command | correlationId | INVALID_COMMAND_CORRELATION_ID |
-      | command | causationId   | INVALID_COMMAND_CAUSATION_ID   |
+      | class        | declaration                                 | eventName      |
+      | Deposited    | that declares no name                       | Deposited      |
+      | Withdrawn    | that declares the name "MoneyWithdrawn"     | MoneyWithdrawn |
+      | BigWithdrawn | that extends Withdrawn and declares no name | BigWithdrawn   |
+
+  @envelope.event-version-default
+  Scenario Outline: An event's eventVersion is "1.0.0" unless its class declares one
+    Given an event class <class> <declaration>
+    When an event of that class is created
+    Then its eventVersion is "<eventVersion>"
+
+    Examples:
+      | class     | declaration                       | eventVersion |
+      | Deposited | that declares no version          | 1.0.0        |
+      | Withdrawn | that declares the version "1.2.0" | 1.2.0        |
+
+  @envelope.defaults
+  Scenario: Envelope IDs that aren't provided are generated
+    Given an event and a command, each created with no id, correlationId or causationId
+    Then each one's id is a new UUIDv7
+    And the event's correlationId is a new UUID
+    And the event's causationId is null
+    And a second event created the same way has a different id and a different correlationId
+
+  # --- Validation (§2.1, §2.2, §5.5) -----------------------------------------
+
+  @envelope.invalid-ids-rejected
+  Scenario Outline: A provided envelope ID must be a UUID of any version
+    Given a <message> whose <field> is <value>
+    When it is <made>
+    Then <result>
+
+    Examples:
+      | message          | field         | value                                  | made    | result                                             |
+      | event            | id            | "not-a-uuid"                           | created | it is rejected with INVALID_EVENT_ID               |
+      | event            | correlationId | "not-a-uuid"                           | created | it is rejected with INVALID_CORRELATION_ID         |
+      | event            | causationId   | "not-a-uuid"                           | created | it is rejected with INVALID_CAUSATION_ID           |
+      | command          | id            | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_ID             |
+      | command          | correlationId | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_CORRELATION_ID |
+      | command          | causationId   | "not-a-uuid"                           | created | it is rejected with INVALID_COMMAND_CAUSATION_ID   |
+      | ExecutionContext | correlationId | "not-a-uuid"                           | set     | it is rejected with INVALID_CORRELATION_ID         |
+      | ExecutionContext | causationId   | "not-a-uuid"                           | set     | it is rejected with INVALID_CAUSATION_ID           |
+      | event            | id            | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that id                       |
+      | event            | causationId   | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that causationId              |
+      | event            | causationId   | null                                   | created | it is accepted, with causationId null              |
+      | command          | id            | "0b6e3c1a-2f4d-4a8b-9c3e-5d7f1a2b3c4d" | created | it is accepted, with that id                       |
+      | command          | causationId   | null                                   | created | it is accepted, with causationId null              |
+
+  # --- Freezing, serialization and rehydration (§2.1) ------------------------
+
+  @envelope.event-frozen
+  Scenario Outline: An event is frozen, with everything it holds, once it is raised, rehydrated or published
+    When an event with a metadata entry and an object business field is <made>
+    Then a change to any of its fields fails
+    And so does a change to a metadata entry or to a field of the business field's object
+    And every value is as it was
+
+    Examples:
+      | made                                                  |
+      | raised by an aggregate                                |
+      | rehydrated from stored data                           |
+      | created directly and published on an InMemoryEventBus |
+
+  @envelope.serialize-business-fields
+  Scenario: Business fields serialize through JSON
+    Given a Deposited event with a business field paidAt, the date 2026-01-01T00:00:00.000Z
+    And a business field amount, a value object whose value is 100
+    When it is serialized
+    Then data's paidAt is the string "2026-01-01T00:00:00.000Z"
+    And data's amount is 100
+    And event_id, event_type, event_version, causation_id and correlation_id are its id, eventName, eventVersion, causationId and correlationId
+    And occurred_at is its occurredAt as an ISO 8601 string
+
+  @envelope.rehydrate
+  Scenario: rehydrate builds an event without calling its constructor
+    Given an event class whose constructor counts its calls
+    When an event is built with rehydrate(data, init) from stored data
+    Then the constructor was not called
+    And the event has the stored envelope fields and business fields
+    And it is frozen
+    But rehydrate with an id "not-a-uuid" is rejected with INVALID_EVENT_ID
+
+  # --- Commands (§2.2, §4.3) -------------------------------------------------
+
+  @envelope.command-name-round-trip
+  Scenario Outline: A command's commandName finds its class again when it is deserialized
+    Given a command class <class> <declaration>, registered in the CommandRegistry
+    When a command of that class is serialized, and deserialized through the CommandRegistry
+    Then its commandName and the serialized command_type are "<commandName>"
+    And the deserialized command is a <class> with the same id and business fields
+
+    Examples:
+      | class            | declaration                                     | commandName      |
+      | DepositMoney     | that declares no name                           | DepositMoney     |
+      | WithdrawMoney    | that declares the name "Withdraw"               | Withdraw         |
+      | BigWithdrawMoney | that extends WithdrawMoney and declares no name | BigWithdrawMoney |
+
+  @envelope.serialized-command
+  Scenario: A command serializes to a SerializedCommand
+    Given a command with an id, a correlationId, a causationId, a metadata entry, a timestamp and business fields
+    When it is serialized
+    Then command_id is its id and command_type its commandName
+    And causation_id and correlation_id are its causationId and correlationId
+    And data holds its business fields and metadata its metadata
+    And timestamp is its timestamp as an ISO 8601 string
 
   # --- The ExecutionContext (§5.2, §5.5) -------------------------------------
 
@@ -34,6 +135,14 @@ Feature: Event envelope
     When an aggregate raises an event
     Then the event's correlationId is the command's correlationId
     And its causationId is the command's id
+
+  @envelope.aggregate-context-first
+  Scenario: An aggregate's own context comes before the ambient one
+    Given an aggregate the repository loaded while the ExecutionContext held correlationId C1 and causationId K1
+    When it raises an event while the ambient ExecutionContext holds C2 and K2
+    Then the event's correlationId is C1 and its causationId K1
+    When a new aggregate made by a static factory raises an event while the ambient ExecutionContext holds C2 and K2
+    Then that event's correlationId is C2 and its causationId K2
 
   @envelope.nested-scope-restores-context
   Scenario: A nested ExecutionContext scope sees the enclosing one and restores it
