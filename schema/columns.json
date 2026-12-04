@@ -24,7 +24,10 @@
     "sqlite/0001_init.sql": "232556019af27dd60d36d0ab7553b35dccc2a4f2bc4883b98b4e9fe6da5e8caa",
     "sqlite/0002_saga_version_result.sql": "2c59d6f5c9e05c1038119ff9b973f006ef9ea81574090ab0b3fbf1dae71e2607",
     "postgres/0001_init.sql": "786d5cd605bdce8cbe3e8f3787c52eb319f498cf0f1dc1d30bc8d4250e77578c",
-    "postgres/0002_saga_version_result.sql": "b8e8ed08b47e868d73a2248aa9d093a29cac63f1b7641dd4f279c0444c604bb4"
+    "postgres/0002_saga_version_result.sql": "b8e8ed08b47e868d73a2248aa9d093a29cac63f1b7641dd4f279c0444c604bb4",
+    "d1/0003_schema_revision.sql": "010560778809e6ed144de7ac733f8831d49517bd16c9a58543d80c71a0ca900a",
+    "sqlite/0003_schema_revision.sql": "f1e6aa19950b8fad017abb32f40ed026ed77e50d0cecacd20fbe7ad2932021a0",
+    "postgres/0003_schema_revision.sql": "ce5dedc0ce35df553f18098d3334dc83b5bcb9728dfdd72f3a801170a5805291"
   },
   "tables": {
     "tarodomain_dead_letters": {
@@ -632,6 +635,32 @@
           ]
         }
       ]
+    },
+    "tarodomain_schema_revision": {
+      "columns": [
+        {
+          "name": "revision",
+          "type": {
+            "d1": "INTEGER",
+            "sqlite": "INTEGER",
+            "postgres": "bigint"
+          },
+          "nullable": false
+        },
+        {
+          "name": "applied_at",
+          "type": {
+            "d1": "TEXT",
+            "sqlite": "TEXT",
+            "postgres": "timestamp with time zone"
+          },
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "revision"
+      ],
+      "indexes": []
     },
     "tarodomain_snapshots": {
       "columns": [

@@ -7,7 +7,7 @@
     "position_models": "On a table, column or index: the position models it is in. Absent: it is in both.",
     "primary_key, unique": "Column lists. Given per position model when the models differ.",
     "indexes": "Indexes other than the primary key and unique keys. Each is a lookup the spec's queries need, in column order; an adapter may name it as it likes. where: a partial index, over only the rows the condition holds for. An adapter whose database has no partial indexes indexes every row.",
-    "revision": "On a column: the revision that added it. Absent: revision 1.",
+    "revision": "On a table or column: the revision that added it. Absent: revision 1. A column of a table that has a revision is from that revision.",
     "names": "Table and column names are as given: every adapter uses them, so that the spec's queries, a schema test and an adapter joining an existing database all name the same things."
   },
   "kinds": {
@@ -39,6 +39,14 @@
         "tarodomain_processed_commands.result": "null: a mark written before revision 2 has no stored result",
         "tarodomain_counters event-position": "the highest position in tarodomain_events, or 0 when there is none"
       }
+    },
+    {
+      "revision": 3,
+      "spec": "2.2.0",
+      "change": "tarodomain_schema_revision, the record of which revisions a database is at.",
+      "fills": {
+        "tarodomain_schema_revision": "a row for each of revisions 1, 2 and 3, each applied_at the time revision 3 is applied"
+      }
     }
   ],
   "required_rows": [
@@ -52,6 +60,14 @@
         "name": "event-position"
       },
       "rule": "Exists from revision 2 on. value is the last position the Sequencer gave; revision 2 starts it as fills says."
+    },
+    {
+      "table": "tarodomain_schema_revision",
+      "revision": 3,
+      "row": {
+        "revision": "each revision applied"
+      },
+      "rule": "Exists from revision 3 on. Applying a revision inserts its row in the same transaction as its change, whichever migration tool applies it; a database's revision is the highest row. An adapter reads it before using a database it did not create (schema/README.md, joining a database)."
     }
   ],
   "tables": {
@@ -584,6 +600,24 @@
       ],
       "primary_key": [
         "name"
+      ]
+    },
+    "tarodomain_schema_revision": {
+      "revision": 3,
+      "columns": [
+        {
+          "name": "revision",
+          "kind": "int64",
+          "nullable": false
+        },
+        {
+          "name": "applied_at",
+          "kind": "timestamp",
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "revision"
       ]
     }
   }

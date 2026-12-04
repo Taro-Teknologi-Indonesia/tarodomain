@@ -273,9 +273,9 @@ Files: schema/model.json (new)
 [x] Generated from columns.json: the same 10 tables and 66 columns in the same order, and the same keys and indexes. Table and column names are kept, so every adapter's queries name the same things
 Step S5.2 · The revision record
 Files: schema/model.json, schema/d1/0003_schema_revision.sql, schema/sqlite/0003_schema_revision.sql, schema/postgres/0003_schema_revision.sql, schema/columns.json
-[ ] New table tarodomain_schema_revision (revision int64 primary key, applied_at timestamp): one row per revision applied, whichever migration tool applied it. Any adapter can read which revision a database is at without knowing another adapter's migration tool
-[ ] 0003 in each dialect directory creates it and inserts revisions 1, 2 and 3, so ports still copying the files stay in step with model.json
-[ ] python3 schema/check.py --write records 0003; the columns.json diff is the new table only
+[x] New table tarodomain_schema_revision (revision int64 primary key, applied_at timestamp): one row per revision applied, inserted with the revision's change, whichever migration tool applied it. Any adapter can read which revision a database is at without knowing another adapter's migration tool. model.json gains the table, revision 3 and its required rows
+[x] 0003 in each dialect directory creates it and inserts revisions 1, 2 and 3, so ports still copying the files stay in step with model.json
+[x] python3 schema/check.py --write records 0003; the columns.json diff is the new table and the three hashes. --require postgres passes on D1, SQLite and PostgreSQL 16
 Step S5.3 · check.py checks the model
 Files: schema/check.py, .github/workflows/schema.yml
 [ ] model.json is checked against itself: every column has a known kind, defaults suit their kind, keys and indexes name existing columns, every table and column added after revision 1 is named by a revision, and every position-model mark names a defined model
