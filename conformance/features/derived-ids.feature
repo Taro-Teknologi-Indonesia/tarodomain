@@ -12,19 +12,20 @@ Feature: Derived IDs
   # --- The test vectors (§2.2) -----------------------------------------------
 
   @ids.saga-command-vector
-  Scenario Outline: A saga's command ID matches the test vector, whatever the case of the eventId
+  Scenario Outline: A saga's command ID matches the test vectors, whatever the case of the eventId
     Given the sagaType "TransferSaga"
     And the eventId "<eventId>"
-    And the index 0
-    And the event's occurredAt 2026-01-01T00:00:00.000Z
+    And the index <index>
+    And the event's occurredAt <occurredAt>
     When the command ID is derived
-    Then it is "019b76da-a800-7c31-920e-4dc7d8a061fd"
+    Then it is "<id>"
     And it is a valid UUIDv7
 
     Examples:
-      | eventId                              |
-      | 0190a5b2-7c3e-7000-8000-000000000001 |
-      | 0190A5B2-7C3E-7000-8000-000000000001 |
+      | eventId                              | index | occurredAt               | id                                   |
+      | 0190a5b2-7c3e-7000-8000-000000000001 | 0     | 2026-01-01T00:00:00.000Z | 019b76da-a800-7c31-920e-4dc7d8a061fd |
+      | 0190A5B2-7C3E-7000-8000-000000000001 | 0     | 2026-01-01T00:00:00.000Z | 019b76da-a800-7c31-920e-4dc7d8a061fd |
+      | 0190a5b2-7c3e-7000-8000-000000000001 | 10    | 2026-01-01T00:00:00.123Z | 019b76da-a87b-792a-b6cf-b02a943ffbe3 |
 
   @ids.compensation-command-vector
   Scenario: A compensating command's ID matches the test vector

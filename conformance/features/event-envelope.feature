@@ -39,12 +39,17 @@ Feature: Event envelope
       | Withdrawn | that declares the version "1.2.0" | 1.2.0        |
 
   @envelope.defaults
-  Scenario: Envelope IDs that aren't provided are generated
-    Given an event and a command, each created with no id, correlationId or causationId
-    Then each one's id is a new UUIDv7
-    And the event's correlationId is a new UUID
-    And the event's causationId is null
-    And a second event created the same way has a different id and a different correlationId
+  Scenario Outline: Envelope IDs that aren't provided are generated
+    Given <a message> created with no id, correlationId or causationId
+    Then its id is a new UUIDv7
+    And its correlationId is a new UUID
+    And its causationId is null
+    And a second <message> created the same way has a different id and a different correlationId
+
+    Examples:
+      | a message | message |
+      | an event  | event   |
+      | a command | command |
 
   # --- Validation (§2.1, §2.2, §5.5) -----------------------------------------
 
@@ -98,13 +103,18 @@ Feature: Event envelope
     And occurred_at is its occurredAt as an ISO 8601 string
 
   @envelope.rehydrate
-  Scenario: rehydrate builds an event without calling its constructor
-    Given an event class whose constructor counts its calls
-    When an event is built with rehydrate(data, init) from stored data
+  Scenario Outline: rehydrate builds an event or a command without calling its constructor
+    Given <a message> class whose constructor counts its calls
+    When <a message> is built with rehydrate(data, init) from stored data
     Then the constructor was not called
-    And the event has the stored envelope fields and business fields
+    And the <message> has the stored envelope fields and business fields
     And it is frozen
-    But rehydrate with an id "not-a-uuid" is rejected with INVALID_EVENT_ID
+    But rehydrate with an id "not-a-uuid" is rejected with <code>
+
+    Examples:
+      | a message | message | code               |
+      | an event  | event   | INVALID_EVENT_ID   |
+      | a command | command | INVALID_COMMAND_ID |
 
   # --- Commands (§2.2, §4.3) -------------------------------------------------
 
@@ -129,6 +139,18 @@ Feature: Event envelope
     And causation_id and correlation_id are its causationId and correlationId
     And data holds its business fields and metadata its metadata
     And timestamp is its timestamp as an ISO 8601 string
+
+  @envelope.command-frozen
+  Scenario Outline: A command is frozen, with everything it holds, once it is dispatched or rehydrated
+    When a command with a metadata entry and an object business field is <made>
+    Then a change to any of its fields fails
+    And so does a change to a metadata entry or to a field of the business field's object
+    And every value is as it was
+
+    Examples:
+      | made                                |
+      | dispatched                          |
+      | rehydrated from a SerializedCommand |
 
   # --- The ExecutionContext (§5.2, §5.5) -------------------------------------
 

@@ -38,6 +38,14 @@ Feature: Repository
     Then it returns null
     And loadOrNull with the ID of an aggregate that has events returns the aggregate
 
+  @repository.exists
+  Scenario: exists is true for an aggregate with events and false for an ID with none
+    Given an aggregate A whose stream holds 2 events
+    And an aggregate ID B with no snapshot and no events
+    Then the repository's exists returns true for A's id
+    And it returns false for B
+    And neither call throws
+
   # --- Saving (§6.2) ---------------------------------------------------------
 
   @repository.save-without-changes
@@ -47,6 +55,17 @@ Feature: Repository
     Then nothing is appended to the event store
     And nothing is published on the event bus
     And no snapshot is saved
+
+  @repository.save-order
+  Scenario: save appends, then publishes, then marks the changes committed, then saves the snapshot
+    Given a repository with snapshotEvery = 3
+    And an aggregate at committedVersion 1 with 2 uncommitted events
+    When the repository saves it
+    Then eventStore.appendToStream is called with the aggregate's stream ID, the 2 events and expectedVersion 1
+    And then eventBus.publishAll with the 2 events
+    And then markChangesAsCommitted
+    And then snapshotStore.save, with a snapshot at version 3
+    And the aggregate has no uncommitted events
 
   @repository.snapshot-every
   Scenario Outline: A save writes a snapshot when the new version is a multiple of snapshotEvery

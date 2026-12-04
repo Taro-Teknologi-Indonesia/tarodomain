@@ -57,12 +57,32 @@ Feature: Saga store
       | complete                     | COMPLETED | completedAt set         |
       | fail, with reason "timeout", | FAILED    | failureReason "timeout" |
 
+  @saga-store.complete-or-fail-ended-or-missing
+  Scenario Outline: complete and fail on a saga with the other terminal status, or none stored, throw and change nothing
+    Given <saga>
+    When sagaStore.<call> is called for it
+    Then it throws <error>
+    And <after>
+
+    Examples:
+      | saga                                   | call                         | error                     | after                                                            |
+      | a FAILED saga stored with version 3    | complete                     | SagaAlreadyCompletedError | the saga is still FAILED, at version 3, with no completedAt      |
+      | a COMPLETED saga stored with version 3 | fail, with reason "timeout", | SagaAlreadyCompletedError | the saga is still COMPLETED, at version 3, with no failureReason |
+      | a saga ID with no row                  | complete                     | SagaNotStartedError       | the saga still has no row                                        |
+      | a saga ID with no row                  | fail, with reason "timeout", | SagaNotStartedError       | the saga still has no row                                        |
+
   @saga-store.versioned-fail-conflicts
-  Scenario: A versioned fail with a stale expectedVersion conflicts
-    Given a RUNNING saga stored with version 3
+  Scenario Outline: A versioned fail with a stale expectedVersion conflicts, whatever the saga's status
+    Given a <status> saga stored with version 3
     When sagaStore.fail is called for it with a reason and expectedVersion = 2
-    Then fail throws OPTIMISTIC_CONCURRENCY
+    Then fail throws OPTIMISTIC_CONCURRENCY, since it checks the version first
     And the saga is left as it is
+
+    Examples:
+      | status    |
+      | RUNNING   |
+      | FAILED    |
+      | COMPLETED |
 
   # --- The saga record -------------------------------------------------------
 
@@ -122,6 +142,18 @@ Feature: Saga store
     Given 5 RUNNING sagas S1 to S5 updated before a threshold, S1 the most recently and S5 the longest ago, and started in the order S1 to S5
     When sagaStore.loadTimedOut is called with the threshold and maxCount 2
     Then it returns 2 sagas: S5, then S4
+
+  @saga-store.queries-filter-by-type
+  Scenario Outline: loadByStatus and loadTimedOut given a sagaType return only that type's sagas
+    Given RUNNING sagas of type "TransferSaga" and of type "OrderSaga", all updated before a threshold
+    When <query> is called with the option sagaType "TransferSaga"
+    Then it returns only the RUNNING TransferSagas
+    And without a sagaType it returns the sagas of both types
+
+    Examples:
+      | query                                     |
+      | sagaStore.loadByStatus with RUNNING       |
+      | sagaStore.loadTimedOut with the threshold |
 
   # --- delete and count ------------------------------------------------------
 

@@ -42,9 +42,22 @@ Feature: Snapshot store
   Scenario: list returns an aggregate's snapshots, and deleteAll removes them
     Given snapshots for sourceUuid U and sourceType "Account" at versions 5 and 10
     And a snapshot for another sourceUuid V and sourceType "Account" at version 5
-    Then list for U and "Account" returns the snapshots at versions 5 and 10
+    Then list for U and "Account" returns the snapshots at versions 10 and 5, newest first
     When deleteAll is called for U and "Account"
     Then list for U and "Account" returns no snapshots
     And count for U and "Account" returns 0
     And loadLatest for U and "Account" returns null
     And V's snapshot is still there
+
+  @snapshot-store.list-paging
+  Scenario Outline: list skips offset snapshots and returns at most maxCount, newest first
+    Given snapshots for sourceUuid U and sourceType "Account" at versions 1 to 120
+    When list is called for U and "Account" with <options>
+    Then it returns <snapshots>
+
+    Examples:
+      | options                     | snapshots                                                          |
+      | no options                  | 100 snapshots, versions 120 down to 21: maxCount is 100 by default |
+      | { maxCount: 10 }            | versions 120 down to 111                                           |
+      | { maxCount: 10, offset: 5 } | versions 115 down to 106                                           |
+      | { offset: 110 }             | versions 10 down to 1                                              |

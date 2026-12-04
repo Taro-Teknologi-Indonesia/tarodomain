@@ -21,6 +21,24 @@ Feature: Event store
     And loadStream from version n returns only the events after version n, from n + 1 on
     And loadStream with no version returns the whole stream
 
+  @event-store.append-result
+  Scenario: appendToStream returns the stream ID, the stream's new version and the appended events
+    Given a stream S at version 2
+    When events E1, E2 and E3 are appended to S with expectedVersion 2
+    Then appendToStream returns an AppendResult whose streamId is S and whose version is 5
+    And its events are 3 EventRefs, in append order: E1's, E2's and E3's
+    And each EventRef holds its event's id as eventId, its eventName as eventType, and S as streamId
+
+  @event-store.append-atomic
+  Scenario: An append of several events where one can't be written keeps none of them
+    Given a store whose appends are all-or-nothing, as D1's batch and InMemory are, not a DynamoDB append split into several transactions
+    And a stream S at version 2
+    And a stored event X in another stream
+    When events E1, E2 and E3 are appended to S with expectedVersion 2, E3 with X's id as its id
+    Then the append fails: E3 can't be written, since its event_id, the primary key, is taken
+    And neither E1 nor E2 is stored
+    And getStreamVersion returns 2 for S
+
   @event-store.stream-id-convention
   Scenario: An aggregate's stream ID is its type and its UUID
     Given a BankAccount aggregate with id "0190a5b2-7c3e-7000-8000-0000000000aa" and uncommitted events
@@ -40,11 +58,16 @@ Feature: Event store
   # --- Optimistic concurrency (§7.3, §16.1) ----------------------------------
 
   @event-store.stale-append-conflicts
-  Scenario: An append with a stale expectedVersion conflicts
+  Scenario Outline: An append whose expectedVersion isn't the stream's version conflicts
     Given a stream at version 2
-    When events are appended with expectedVersion 1
+    When events are appended with expectedVersion <expectedVersion>
     Then the append throws OPTIMISTIC_CONCURRENCY, category concurrency, retryable
     And nothing is appended to the stream
+
+    Examples:
+      | expectedVersion        |
+      | 1, behind the stream   |
+      | 3, ahead of the stream |
 
   @event-store.new-stream-race-conflicts
   Scenario: Of two appends that create one stream, only one commits
@@ -83,6 +106,31 @@ Feature: Event store
     Then it returns that stream's or category's events whose position is after the given event's
     And in position order
 
+  @event-store.unknown-cursor-event
+  Scenario Outline: A read after an event that isn't in the store throws EVENT_LOAD_FAILED
+    Given a store whose only stream holds 3 events, E1 to E3
+    And an event ID X that is not in the store
+    When <read> is called with X as its <argument>
+    Then it throws EVENT_LOAD_FAILED, with X in its context
+    And it doesn't return the stream from its start
+
+    Examples:
+      | read                                | argument     |
+      | loadAll                             | fromEventId  |
+      | loadStreamAfterEvent for the stream | afterEventId |
+
+  @event-store.load-after-position
+  Scenario Outline: loadAllAfterPosition and loadStreamAfterPosition read the events after a position, in position order
+    Given events E1 to E3 in stream S and F1 in stream T, appended in the order E1, F1, E2, E3
+    And p is E1's position
+    When <read> is called with p
+    Then it returns <events>, in position order
+
+    Examples:
+      | read                          | events        |
+      | loadAllAfterPosition          | F1, E2 and E3 |
+      | loadStreamAfterPosition for S | E2 and E3     |
+
   @event-store.no-cursor-reads-from-start
   Scenario Outline: A read with no cursor starts at the first position
     Given a store whose only stream holds 3 events, E1 to E3
@@ -116,10 +164,12 @@ Feature: Event store
     Then it returns every event with that correlationId, and no other
 
   @event-store.load-by-ids
-  Scenario: loadByIds returns the events in the order given
+  Scenario: loadByIds returns the events in the order given, leaving out IDs not in the store
     Given stored events A, B and C
-    When loadByIds is called with C, A, B
+    And an event ID X that is not in the store
+    When loadByIds is called with C, X, A, B
     Then it returns C, A, B in that order
+    And it doesn't throw for X
 
   # --- The EventRegistry and upcasters (§3.3, §3.4) --------------------------
 
@@ -152,6 +202,21 @@ Feature: Event store
       | ("Deposited", "2.0.0") | false                                                    |
       | ("Withdrawn")          | false                                                    |
       | ("Withdrawn", "1.0.0") | false                                                    |
+
+  @event-store.registry-deserialize-errors
+  Scenario Outline: EventRegistry.deserialize rejects an unknown type, and a version it can't reach
+    Given an EventRegistry with "Deposited" registered at version "1.2.0" and at no other version
+    And upcasters for "Deposited" from "1.0.0" to "1.1.0" and from "1.1.0" to "1.2.0"
+    And an upcaster for "Deposited" from "0.8.0" to "0.9.0", a version that isn't registered
+    When deserialize is called with a SerializedEvent whose event_type is "<type>" and event_version "<version>"
+    Then <result>
+
+    Examples:
+      | type      | version | result                                                 |
+      | Withdrawn | 1.0.0   | it throws UNKNOWN_EVENT_TYPE                           |
+      | Deposited | 2.0.0   | it throws EVENT_VERSION_MISMATCH                       |
+      | Deposited | 0.8.0   | it throws EVENT_VERSION_MISMATCH                       |
+      | Deposited | 1.0.0   | it returns a Deposited event with eventVersion "1.2.0" |
 
   # --- Subscription cursors (§3.2, §18.1) ------------------------------------
 
