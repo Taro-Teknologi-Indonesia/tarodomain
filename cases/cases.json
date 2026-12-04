@@ -15,7 +15,7 @@
       "problems": [
         "P2"
       ],
-      "summary": "The derived ID of a command a saga creates matches §2.2's test vector: TransferSaga, event 0190a5b2-7c3e-7000-8000-000000000001, index 0, 2026-01-01T00:00:00.000Z gives 019b76da-a800-7c31-920e-4dc7d8a061fd."
+      "summary": "The derived ID of a command a saga creates matches §2.2's test vector: TransferSaga, event 0190a5b2-7c3e-7000-8000-000000000001, index 0, 2026-01-01T00:00:00.000Z gives 019b76da-a800-7c31-920e-4dc7d8a061fd; the event ID in upper case gives the same ID, because the name uses it in lower-case canonical form."
     },
     {
       "id": "ids.compensation-command-vector",
@@ -37,7 +37,7 @@
       "problems": [
         "P14"
       ],
-      "summary": "The derived ID of a command that undoes a late step matches §2.2's test vector: 019b76da-a800-76ae-bbae-7d0b71e24743."
+      "summary": "The derived ID of a command that undoes a late step matches §2.2's test vector: sagaType TransferSaga, sagaId 0190a5b2-7c3e-7000-8000-0000000000aa, stepName refundWithdrawal, index 0, startedAt 2026-01-01T00:00:00.000Z give 019b76da-a800-76ae-bbae-7d0b71e24743."
     },
     {
       "id": "ids.saga-command-id-replaced",
@@ -51,14 +51,91 @@
       "summary": "An id the saga handler gave a command is replaced by the derived one, and handling the same event twice gives the same IDs."
     },
     {
-      "id": "envelope.invalid-ids-rejected",
+      "id": "envelope.event-name-default-and-override",
+      "kind": "contract",
+      "sections": [
+        "§2.1"
+      ],
+      "problems": [],
+      "summary": "An event's eventName is its class name, or the name its class declares; a subclass of a class that declares a name doesn't inherit it and gets its own class name."
+    },
+    {
+      "id": "envelope.event-version-default",
+      "kind": "contract",
+      "sections": [
+        "§2.1"
+      ],
+      "problems": [],
+      "summary": "An event's eventVersion is \"1.0.0\" unless its class declares a version, which it then has."
+    },
+    {
+      "id": "envelope.defaults",
       "kind": "contract",
       "sections": [
         "§2.1",
         "§2.2"
       ],
       "problems": [],
-      "summary": "A provided id, correlationId or non-null causationId that isn't a UUID is rejected with INVALID_EVENT_ID, INVALID_CORRELATION_ID, INVALID_CAUSATION_ID (events) or the INVALID_COMMAND_* codes (commands)."
+      "summary": "An event or command created without an id gets a new UUIDv7; an event created without a correlationId gets a new one, and without a causationId has causationId null."
+    },
+    {
+      "id": "envelope.invalid-ids-rejected",
+      "kind": "contract",
+      "sections": [
+        "§2.1",
+        "§2.2",
+        "§5.5"
+      ],
+      "problems": [],
+      "summary": "A provided id, correlationId or non-null causationId that isn't a UUID is rejected with INVALID_EVENT_ID, INVALID_CORRELATION_ID, INVALID_CAUSATION_ID (events) or the INVALID_COMMAND_* codes (commands), and an ExecutionContext with a correlationId or causationId that isn't a UUID with INVALID_CORRELATION_ID or INVALID_CAUSATION_ID; a UUID of any version, and a null causationId, are accepted."
+    },
+    {
+      "id": "envelope.event-frozen",
+      "kind": "contract",
+      "sections": [
+        "§2.1",
+        "§5.2",
+        "§10.4"
+      ],
+      "problems": [],
+      "summary": "An event is frozen, with its metadata and business fields, once it is raised, rehydrated or published: a change to any of them fails and leaves the value as it was."
+    },
+    {
+      "id": "envelope.serialize-business-fields",
+      "kind": "contract",
+      "sections": [
+        "§2.1"
+      ],
+      "problems": [],
+      "summary": "Serializing an event puts its business fields through JSON: a date becomes its ISO 8601 string and a value object its value; event_type, event_version, causation_id, correlation_id and occurred_at hold the envelope fields."
+    },
+    {
+      "id": "envelope.rehydrate",
+      "kind": "contract",
+      "sections": [
+        "§2.1"
+      ],
+      "problems": [],
+      "summary": "rehydrate(data, init) builds an event with the stored fields without calling its constructor, keeps the envelope validations (an id that isn't a UUID is INVALID_EVENT_ID) and returns it frozen."
+    },
+    {
+      "id": "envelope.command-name-round-trip",
+      "kind": "contract",
+      "sections": [
+        "§2.2",
+        "§4.3"
+      ],
+      "problems": [],
+      "summary": "A command's commandName is its class name or the name its class declares, not inherited by a subclass; it is the serialized command_type, and the CommandRegistry finds the class by it, so a serialized command deserializes to an instance of its class."
+    },
+    {
+      "id": "envelope.serialized-command",
+      "kind": "contract",
+      "sections": [
+        "§2.2"
+      ],
+      "problems": [],
+      "summary": "A command serializes to command_id, command_type (its commandName), causation_id, correlation_id, data (its business fields), metadata and timestamp as an ISO 8601 string."
     },
     {
       "id": "envelope.context-enriches-events",
@@ -69,6 +146,16 @@
       ],
       "problems": [],
       "summary": "Events raised while the ExecutionContext is set carry its correlationId and causationId (the command's id)."
+    },
+    {
+      "id": "envelope.aggregate-context-first",
+      "kind": "contract",
+      "sections": [
+        "§5.2",
+        "§5.5"
+      ],
+      "problems": [],
+      "summary": "An event raised by an aggregate the repository loaded carries the context the aggregate was loaded in, not the ambient one; an aggregate with no context of its own, such as a new one from a static factory, uses the ambient ExecutionContext."
     },
     {
       "id": "envelope.nested-scope-restores-context",
@@ -93,6 +180,125 @@
       "summary": "A command a saga dispatches has correlationId = sagaId and causationId = the handled event's id."
     },
     {
+      "id": "value-object.value-deeply-frozen",
+      "kind": "contract",
+      "sections": [
+        "§2.3"
+      ],
+      "problems": [],
+      "summary": "A value object's value is deeply frozen: a change to it or to anything it holds fails, and the value is unchanged."
+    },
+    {
+      "id": "value-object.structural-equality",
+      "kind": "contract",
+      "sections": [
+        "§2.3"
+      ],
+      "problems": [],
+      "summary": "equals returns true for two instances of the same class with deeply equal values, and false for a different value or a different class with the same value; equal instances have equal hashCodes."
+    },
+    {
+      "id": "value-object.unordered-incomparable",
+      "kind": "contract",
+      "sections": [
+        "§2.3"
+      ],
+      "problems": [],
+      "summary": "compareTo on a value object whose class defines no order throws INCOMPARABLE_VALUE."
+    },
+    {
+      "id": "value-object.validate-rejects",
+      "kind": "contract",
+      "sections": [
+        "§2.3"
+      ],
+      "problems": [],
+      "summary": "When validate returns false, making the value object throws VALUE_OBJECT_INVALID; a framework error validate throws passes through as it is; any other error it throws becomes VALUE_OBJECT_CONSTRUCTION_FAILED."
+    },
+    {
+      "id": "value-object.with-validates",
+      "kind": "contract",
+      "sections": [
+        "§2.3"
+      ],
+      "problems": [],
+      "summary": "with(mutator) returns a new instance with the changed value, leaves the original as it was, and validates the new value (VALUE_OBJECT_INVALID when validate returns false)."
+    },
+    {
+      "id": "aggregate-id.factories",
+      "kind": "contract",
+      "sections": [
+        "§2.4"
+      ],
+      "problems": [],
+      "summary": "AggregateId.generate() makes a new UUIDv7; fromExisting takes a UUID of any version; fromUuidv7 takes only a UUIDv7; a value that isn't a UUID, or a non-v7 UUID given to fromUuidv7, throws VALUE_OBJECT_INVALID."
+    },
+    {
+      "id": "aggregate-id.lower-case",
+      "kind": "contract",
+      "sections": [
+        "§2.4"
+      ],
+      "problems": [],
+      "summary": "An AggregateId made from an upper-case UUID holds it in lower case, and equals, with the same hashCode, the AggregateId made from the lower-case UUID."
+    },
+    {
+      "id": "aggregate.version-and-uncommitted",
+      "kind": "contract",
+      "sections": [
+        "§5.1",
+        "§5.2"
+      ],
+      "problems": [],
+      "summary": "Each applied event adds 1 to version; committedVersion is version minus the uncommitted events; hasUncommittedChanges is true while there are some; getUncommittedChanges returns a copy, in the order raised; markChangesAsCommitted empties the buffer."
+    },
+    {
+      "id": "aggregate.load-from-history",
+      "kind": "contract",
+      "sections": [
+        "§5.1",
+        "§5.2"
+      ],
+      "problems": [],
+      "summary": "loadFromHistory calls each event's on<EventName> method in order and counts it in version, but queues none of them as uncommitted."
+    },
+    {
+      "id": "aggregate.throwing-handler-changes-nothing",
+      "kind": "contract",
+      "sections": [
+        "§5.2"
+      ],
+      "problems": [],
+      "summary": "When the on<EventName> method of a raised event throws, the version stays and the event is not queued."
+    },
+    {
+      "id": "aggregate.unknown-event",
+      "kind": "contract",
+      "sections": [
+        "§5.2"
+      ],
+      "problems": [],
+      "summary": "An event with no on<EventName> method goes to onUnknownEvent, which by default throws MissingEventHandlerError; an event an overridden onUnknownEvent accepts still adds 1 to version."
+    },
+    {
+      "id": "aggregate.to-snapshot",
+      "kind": "contract",
+      "sections": [
+        "§5.4"
+      ],
+      "problems": [],
+      "summary": "toSnapshot returns the aggregate's version and, as data, its own public fields through JSON (dates as strings) without id, and toSnapshotState's result under the key \"#private\"."
+    },
+    {
+      "id": "aggregate.restore-snapshot",
+      "kind": "contract",
+      "sections": [
+        "§5.4"
+      ],
+      "problems": [],
+      "summary": "restoreSnapshot(data, version) assigns data's public fields but never id or \"#private\", passes the \"#private\" value to restoreSnapshotState, sets the version and clears the uncommitted events."
+    },
+    {
       "id": "event-store.append-and-load-stream",
       "kind": "contract",
       "sections": [
@@ -101,6 +307,25 @@
       ],
       "problems": [],
       "summary": "Events appended to a stream load back in version order, from a given version, with every envelope field."
+    },
+    {
+      "id": "event-store.stream-id-convention",
+      "kind": "contract",
+      "sections": [
+        "§3.1",
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "The repository appends an aggregate's events to the stream \"<Type>-<uuid>\", such as \"BankAccount-0190a5b2-7c3e-7000-8000-0000000000aa\"."
+    },
+    {
+      "id": "event-store.stream-queries",
+      "kind": "contract",
+      "sections": [
+        "§3.2"
+      ],
+      "problems": [],
+      "summary": "streamExists is true for a stream with events and false for one without; getStreamVersion returns its version, 0 for a stream with no events; getStreamMetadata returns null for a stream with no events; after deleteStream the stream doesn't exist and loads no events."
     },
     {
       "id": "event-store.stale-append-conflicts",
@@ -173,6 +398,25 @@
       "summary": "loadStreamAfterEvent(streamId, afterEventId) returns that stream's or category's events after the given event's position, in position order."
     },
     {
+      "id": "event-store.no-cursor-reads-from-start",
+      "kind": "contract",
+      "sections": [
+        "§3.2",
+        "§18.1"
+      ],
+      "problems": [],
+      "summary": "loadAll with no fromEventId, and loadStreamAfterEvent with no afterEventId, read from the first position."
+    },
+    {
+      "id": "event-store.max-count",
+      "kind": "contract",
+      "sections": [
+        "§3.2"
+      ],
+      "problems": [],
+      "summary": "loadStream, loadAll and loadStreamAfterEvent return at most maxCount events: the first ones the read would return."
+    },
+    {
       "id": "event-store.load-by-correlation-id",
       "kind": "contract",
       "sections": [
@@ -190,6 +434,25 @@
       ],
       "problems": [],
       "summary": "loadByIds returns the events in the order the IDs were given."
+    },
+    {
+      "id": "event-store.upcasters-chain",
+      "kind": "contract",
+      "sections": [
+        "§3.3",
+        "§3.4"
+      ],
+      "problems": [],
+      "summary": "An event stored at an older version is upcast on read, through the chain of upcasters to the registered version, before the factory builds it; the stored event keeps its version."
+    },
+    {
+      "id": "event-store.registry-knows",
+      "kind": "contract",
+      "sections": [
+        "§3.4"
+      ],
+      "problems": [],
+      "summary": "EventRegistry.knows returns true for a registered event type, and for it with its registered version, and false for a type that isn't registered."
     },
     {
       "id": "event-store.subscriptions",
@@ -237,7 +500,7 @@
         "§8.1"
       ],
       "problems": [],
-      "summary": "Saving a snapshot for the same (sourceUuid, sourceVersion) twice keeps one row."
+      "summary": "Saving a snapshot for the same (sourceUuid, sourceType, sourceVersion) twice keeps one row, holding the second save's data."
     },
     {
       "id": "snapshot-store.type-in-key",
@@ -270,6 +533,61 @@
       "summary": "deleteBefore removes the versions below the given one and returns how many it removed."
     },
     {
+      "id": "snapshot-store.list-and-delete-all",
+      "kind": "contract",
+      "sections": [
+        "§8.1"
+      ],
+      "problems": [],
+      "summary": "list returns the snapshots of one sourceUuid and sourceType; deleteAll removes them, after which count is 0 and loadLatest returns null, and leaves other sources' snapshots."
+    },
+    {
+      "id": "repository.load-from-snapshot",
+      "kind": "contract",
+      "sections": [
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "load restores the latest snapshot, then replays only the events after its version; a snapshot with no events after it still loads the aggregate, at the snapshot's version."
+    },
+    {
+      "id": "repository.not-found",
+      "kind": "contract",
+      "sections": [
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "load throws AggregateNotFoundError when the aggregate has no snapshot and no events."
+    },
+    {
+      "id": "repository.load-or-null",
+      "kind": "contract",
+      "sections": [
+        "§4.1",
+        "§6.3"
+      ],
+      "problems": [],
+      "summary": "loadOrNull returns null for an aggregate with no snapshot and no events, and the aggregate otherwise."
+    },
+    {
+      "id": "repository.save-without-changes",
+      "kind": "contract",
+      "sections": [
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "Saving an aggregate with no uncommitted events appends nothing, publishes nothing and saves no snapshot."
+    },
+    {
+      "id": "repository.snapshot-every",
+      "kind": "contract",
+      "sections": [
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "A save writes a snapshot when its new version is a multiple of snapshotEvery, and not otherwise, even when the save passes a multiple."
+    },
+    {
       "id": "repository.snapshot-failure-falls-back",
       "kind": "contract",
       "sections": [
@@ -277,6 +595,44 @@
       ],
       "problems": [],
       "summary": "A failing snapshot load falls back to a full replay, and a failing snapshot save doesn't fail the command."
+    },
+    {
+      "id": "repository.state-save-order",
+      "kind": "contract",
+      "sections": [
+        "§6.3"
+      ],
+      "problems": [],
+      "summary": "StateRepository.save calls saveState, then eventBus.publishAll with the uncommitted events, then markChangesAsCommitted."
+    },
+    {
+      "id": "repository.state-publishes-events",
+      "kind": "contract",
+      "sections": [
+        "§6.3",
+        "§15.4"
+      ],
+      "problems": [],
+      "summary": "An aggregate built with repository('state') is saved to its own table by saveState, appends nothing to the event store, and still publishes its events."
+    },
+    {
+      "id": "command-bus.unregistered-command",
+      "kind": "contract",
+      "sections": [
+        "§4.2",
+        "§22.2"
+      ],
+      "problems": [],
+      "summary": "canDispatch is true for a command with a registered handler and false otherwise; resolve and dispatch for a command with no registered handler throw COMMAND_HANDLER_NOT_REGISTERED."
+    },
+    {
+      "id": "command-bus.dispatch-all-continue-on-error",
+      "kind": "contract",
+      "sections": [
+        "§4.2"
+      ],
+      "problems": [],
+      "summary": "dispatchAll with continueOnError dispatches every command, in order, after one fails, and returns a BatchDispatchResult holding the results and the failure instead of throwing."
     },
     {
       "id": "saga-store.new-saga-version-1",
@@ -333,7 +689,7 @@
       "problems": [
         "P1"
       ],
-      "summary": "complete and fail set the status and bump the version, so a run that loaded before them conflicts on its next save; on a saga already in that status they change nothing."
+      "summary": "complete sets the status COMPLETED and completedAt, and fail the status FAILED and failureReason; each bumps the version, so a run that loaded before them conflicts on its next save; on a saga already in that status they change nothing."
     },
     {
       "id": "saga-store.versioned-fail-conflicts",
@@ -348,6 +704,26 @@
       "summary": "fail with an expectedVersion other than the stored one throws OPTIMISTIC_CONCURRENCY and leaves the saga as it is."
     },
     {
+      "id": "saga-store.started-at-kept",
+      "kind": "contract",
+      "sections": [
+        "§2.2",
+        "§9.2"
+      ],
+      "problems": [],
+      "summary": "A saga's startedAt, set by its first save, is unchanged after every later save, complete and fail, so the compensating and late-step command IDs derived from it stay the same."
+    },
+    {
+      "id": "saga-store.null-current-step",
+      "kind": "contract",
+      "sections": [
+        "§9.2",
+        "§27.1"
+      ],
+      "problems": [],
+      "summary": "A saga saved with currentStep null loads with currentStep null (a SQL store holds '' in current_step); one saved with a step name loads with it."
+    },
+    {
       "id": "saga-store.compensations-round-trip",
       "kind": "contract",
       "sections": [
@@ -360,6 +736,16 @@
       "summary": "The compensation stack saves and loads as step names, oldest first; a saga saved without entries loads with []."
     },
     {
+      "id": "saga-store.load-by-correlation-id",
+      "kind": "contract",
+      "sections": [
+        "§9.1",
+        "§9.2"
+      ],
+      "problems": [],
+      "summary": "loadByCorrelationId(sagaType, correlationId) returns the saga of that type whose sagaId is the correlation ID, and null when there is none."
+    },
+    {
       "id": "saga-store.load-timed-out",
       "kind": "contract",
       "sections": [
@@ -370,6 +756,16 @@
       "summary": "loadTimedOut(before) returns RUNNING and COMPENSATING sagas updated before the threshold, with their versions, and never COMPLETED or FAILED ones."
     },
     {
+      "id": "saga-store.load-timed-out-max-count",
+      "kind": "contract",
+      "sections": [
+        "§9.1",
+        "§19.1"
+      ],
+      "problems": [],
+      "summary": "loadTimedOut(threshold, { maxCount }) returns at most maxCount sagas."
+    },
+    {
       "id": "saga-store.load-by-status-ordered",
       "kind": "contract",
       "sections": [
@@ -377,6 +773,52 @@
       ],
       "problems": [],
       "summary": "loadByStatus returns the sagas of one status ordered by updated_at ascending."
+    },
+    {
+      "id": "saga-store.delete-and-count",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [],
+      "summary": "count() counts every saga, count(sagaType) those of one type and count(sagaType, status) those of one type and status; delete removes a saga, so load returns null for it."
+    },
+    {
+      "id": "event-bus.publish-all-fail-fast",
+      "kind": "contract",
+      "sections": [
+        "§10.3",
+        "§10.4"
+      ],
+      "problems": [],
+      "summary": "InMemoryEventBus.publishAll throws EventHandlerError at the first handler failure, and handles none of the events after it."
+    },
+    {
+      "id": "event-bus.subscribe-once-by-name",
+      "kind": "contract",
+      "sections": [
+        "§10.4"
+      ],
+      "problems": [],
+      "summary": "Subscribing a handler whose name is already subscribed doesn't add it again, so a publish calls it once; after unsubscribe a publish doesn't call it."
+    },
+    {
+      "id": "event-bus.publish-all-with-results",
+      "kind": "contract",
+      "sections": [
+        "§10.4"
+      ],
+      "problems": [],
+      "summary": "publishAllWithResults calls every handler with every event even after one fails, doesn't throw, and returns results that include the failures."
+    },
+    {
+      "id": "event-bus.queue-send-batch-chunked",
+      "kind": "contract",
+      "sections": [
+        "§10.3"
+      ],
+      "problems": [],
+      "summary": "CloudflareQueueEventBus.publishAll sends each event once as a SerializedEvent message with queue.sendBatch, at most 100 per call: 250 events go in batches of 100, 100 and 50."
     },
     {
       "id": "processed-events.mark-idempotent",
