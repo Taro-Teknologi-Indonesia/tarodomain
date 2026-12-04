@@ -13,4 +13,5 @@ KONSTANTA
     OnCompensating = "drop"
     Window = "never"
     MaxCompFails = 1
+    Resume = "direct"
 INVARIAN NoCompensationLost

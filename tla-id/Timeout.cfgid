@@ -13,6 +13,7 @@ KONSTANTA
     OnCompensating = "resume"
     Window = "runs-out"
     MaxCompFails = 1
+    Resume = "direct"
 INVARIAN TypeOK
 INVARIAN EachStepCompensatedAtMostOnce
 INVARIAN OnlyFinishedStepsCompensated
@@ -20,3 +21,4 @@ INVARIAN EndsOnce
 INVARIAN CompletedNotCompensated
 INVARIAN NoRestart
 INVARIAN NoCompensationLost
+INVARIAN WindowMovesOnlyOnProgress

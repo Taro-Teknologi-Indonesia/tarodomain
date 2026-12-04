@@ -60,6 +60,13 @@ Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/Timeout_bug_drop.cfgid
 [x] Timeout_bug_drop finds a counterexample: a COMPENSATING saga that times out is failed without its stack being run, as Rust and Go do (P20)
 [x] Timeout.cfgid passes with the fix (5,450,016 distinct states), with EndsOnce and the P11–P14 invariants; NoCompensationLost replaces EveryFinishedStepCompensated there. The fixed config does reach a give-up
 [x] Findings: a P20 row in tla-id/README.md
+Step S1.11 · P20 again: only a pop moves the window
+Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/Timeout_bug_reclaim.cfgid, tla-id/README.md (the other Timeout_bug configs gain Resume)
+[x] Found in the Go port's review of v2.1.0: a COMPENSATING saga is resumed through the timeout handler, whose claim saves it on every run. Every save starts the compensationWindow again, so a compensation that keeps failing retryably is never given up on
+[x] The Timeout model gains Resume ("claim", v2.1.0 as written, or "direct", the fix: pop from the version loaded, with no claim and no handler) and the ghost idleSave. New invariant WindowMovesOnlyOnProgress: no save of a saga already COMPENSATING undoes nothing
+[x] Timeout_bug_reclaim finds a counterexample: the claim's save of a COMPENSATING saga (P20)
+[x] Timeout.cfgid passes with Resume "direct" (2,495,703 distinct states), with every invariant it had, and still reaches a give-up. Every bug config still finds its counterexample
+[x] Findings: the P20 row names Timeout_bug_reclaim and WindowMovesOnlyOnProgress
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save

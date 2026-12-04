@@ -13,4 +13,5 @@ KONSTANTA
     OnCompensating = "resume"
     Window = "never"
     MaxCompFails = 0
+    Resume = "direct"
 INVARIAN EndsOnce
