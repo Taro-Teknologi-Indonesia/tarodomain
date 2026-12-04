@@ -229,3 +229,7 @@ Files: none (tags)
 [x] Delete tags v2.0.0 (927fd37) and v2.0.1 (8efa2e4); nothing had pinned them
 [x] Tag v2.0.0 again, without the tenant
 [ ] Every port pins spec/ to the new v2.0.0; a clone that fetched the old tags needs git fetch --tags --force
+Step S4.8 · P20 in the shared tests
+Files: cases/cases.json, cases/check.py, cases/README.md
+[x] cases.json: timeout.resumes-compensating, timeout.gives-up-past-window, timeout.gives-up-on-fatal-error, timeout.give-up-leaves-moved-saga, saga.compensation-window, dead-letters.replay-compensation-stuck, and replay.p20-stuck-compensation (Timeout, Timeout_bug_drop). timeout.throw-leaves-saga now says a retryable error, and names P20 too
+[x] check.py and the README know P20; python3 cases/check.py passes (126 cases)

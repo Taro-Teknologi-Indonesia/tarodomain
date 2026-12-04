@@ -23,7 +23,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 ID = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+(-[a-z0-9]+)*$")
-PROBLEMS = {f"P{n}" for n in range(1, 20)} | {"Schema"}
+PROBLEMS = {f"P{n}" for n in range(1, 21)} | {"Schema"}
 
 
 def load():

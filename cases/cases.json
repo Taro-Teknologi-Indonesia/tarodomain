@@ -447,6 +447,18 @@
       "summary": "replay(id) loads the event by ID and hands it to the named handler: on success the entry is deleted, on failure it stays with the new error."
     },
     {
+      "id": "dead-letters.replay-compensation-stuck",
+      "kind": "contract",
+      "sections": [
+        "§21.2",
+        "§13.5"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "replay(id) of a SAGA_COMPENSATION_STUCK entry runs the steps still on the saga's stack, newest first, with a versioned save per pop; the saga stays FAILED. On success the entry is deleted; on failure it stays with the new error, and the steps that ran are off the stack."
+    },
+    {
       "id": "leases.acquire-free",
       "kind": "contract",
       "sections": [
@@ -709,6 +721,19 @@
       "summary": "Once now - occurredAt passes earlyEventWindow (default 15 minutes), an early event is dead-lettered with SAGA_EVENT_EARLY, left unmarked, and the handler returns."
     },
     {
+      "id": "saga.compensation-window",
+      "kind": "contract",
+      "sections": [
+        "§13.1",
+        "§19.3",
+        "§29.1"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "compensationWindow defaults to the longer of 24 hours and twice the saga type's timeout; one no longer than the timeout fails build() with INVALID_CONFIGURATION."
+    },
+    {
       "id": "saga.save-and-mark-one-write",
       "kind": "contract",
       "sections": [
@@ -899,9 +924,59 @@
         "§19.1"
       ],
       "problems": [
+        "P11",
+        "P20"
+      ],
+      "summary": "When handling the SagaTimeout throws a retryable error, the scheduler logs it and leaves the saga as it is, for the next run; it never marks it FAILED for that."
+    },
+    {
+      "id": "timeout.resumes-compensating",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§13.2"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "A timed-out COMPENSATING saga inside its compensationWindow gets a SagaTimeout; the handler pops its next entry, saves it and dispatches its commands, and the saga stays COMPENSATING."
+    },
+    {
+      "id": "timeout.gives-up-past-window",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§21.1"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "A COMPENSATING saga whose now - updatedAt has reached its compensationWindow is failed with reason compensation-stuck without calling the handler, and a SAGA_COMPENSATION_STUCK dead letter naming the steps still on the stack is written in the same unit of work; compensations keeps them."
+    },
+    {
+      "id": "timeout.gives-up-on-fatal-error",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§22.1"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "When handling the SagaTimeout throws a non-retryable error, the scheduler gives up at once: the saga is failed with reason compensation-stuck and the dead letter carries the error."
+    },
+    {
+      "id": "timeout.give-up-leaves-moved-saga",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§9.1"
+      ],
+      "problems": [
+        "P20",
         "P11"
       ],
-      "summary": "When handling the SagaTimeout throws, the scheduler logs it and leaves the saga as it is; it never marks it FAILED for that."
+      "summary": "Giving up reloads the saga: one that has ended is left as it is, and a conflict on the versioned fail rolls back the dead letter with it. Neither leaves a dead letter."
     },
     {
       "id": "timeout.no-handler-versioned-fail",
@@ -1381,6 +1456,22 @@
       "model": null,
       "bug_configs": [],
       "summary": "An early event whose step before it is never saved is dead-lettered after the window, catch-up moves on, and a replay after the timeout handles it as a late step."
+    },
+    {
+      "id": "replay.p20-stuck-compensation",
+      "kind": "replay",
+      "sections": [
+        "§19.1",
+        "§21.2"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "model": "Timeout",
+      "bug_configs": [
+        "Timeout_bug_drop"
+      ],
+      "summary": "A compensation keeps failing while the saga is COMPENSATING and timed out; every finished step is either compensated or named in a SAGA_COMPENSATION_STUCK dead letter, and the saga is FAILED once."
     }
   ]
 }

@@ -11,7 +11,7 @@ The tests every TaroDomain port must have, one ID each, in [`cases.json`](cases.
 | `id` | `<area>.<name>`, lower-case kebab: `saga-store.stale-save-conflicts`. Areas are the parts of the spec: `event-store`, `saga-store`, `pipeline`, `saga`, `timeout`, `http` … and `replay`. |
 | `kind` | `contract` or `replay`. |
 | `sections` | The README sections the case covers, as `§13.3`. |
-| `problems` | The plan's problems it guards against (`P1` … `P19`, `Schema`), if any. |
+| `problems` | The plan's problems it guards against (`P1` … `P20`, `Schema`), if any. |
 | `summary` | What the test sets up and what it must find. With the sections, enough to write the test. |
 | `only` | When present, the case applies only to a port that has one of these scopes (the list's `only` says what each means: `sequencer`, `wake-up-bus`). Absent: every port. |
 | `model`, `bug_configs` | Replay cases: the TLA-ID model and the `_bug` configs whose counterexample the case replays, when it came from a model. |
