@@ -155,6 +155,14 @@ Files: README.md, CHANGELOG.md
 [x] §26.1 and §26.4: no x-tenant-id header
 [x] §27 and §28: no tenant_id column and no tenant section. The framework doesn't know what a tenant is (P6)
 [x] CHANGELOG: the tenant leaves the Breaking list and the S2.6 line goes. README's version line is back to 2.0.0, and v2.0.1's cek.sh fix joins v2.0.0, since both tags are taken back (Step S4.7)
+Step S2.19 · P20: a stuck compensation is resumed, then given up on
+Files: README.md, CHANGELOG.md
+[x] §13.1: each saga type has compensationWindow, by default the longer of 24 hours and twice its timeout (§19.3). One no longer than the timeout fails the build with INVALID_CONFIGURATION, and §29.1 lists the check (P20)
+[x] §19.1: a timed-out COMPENSATING saga inside its window gets a SagaTimeout, which resumes its stack; each pop is saved, so a saga that makes progress is never given up on. A retryable error leaves the saga for the next run, as before (P11)
+[x] §19.1 Giving up: past the window, or at once on a non-retryable error, the scheduler reloads the saga and, if it is still RUNNING or COMPENSATING, fails it with reason compensation-stuck (a versioned write with the reloaded version) and writes a SAGA_COMPENSATION_STUCK dead letter in the same unit of work. fail keeps the unrun steps in compensations. A conflict, or a saga that has ended, is left as it is (P20)
+[x] §22.2: SAGA_COMPENSATION_STUCK is a domain code, not retryable (21 domain codes)
+[x] §21.2: replaying a SAGA_COMPENSATION_STUCK entry runs the steps still on the stack, newest first, a versioned pop each; the saga stays FAILED
+[x] CHANGELOG: an "Unreleased (v2.1.0)" section with the P20 line
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result.sql

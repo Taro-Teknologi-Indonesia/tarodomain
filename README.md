@@ -862,6 +862,7 @@ interface ProcessedEventStore:
 - `stepOf: Map<eventName, stepName>` — declared once per saga type: for each event that reports a step's outcome (its success, handled by `continueWhen` or `completedWhen`, or its failure, handled by `compensateWhen`), the step it reports on. The starting event and `SagaTimeout` report on no step.
 - **Declared steps are checked** (P9): building the app (§25.1, §29.1) fails with a configuration error, code `SAGA_STEPS_UNDECLARED`, when a saga type declares no `steps`, when an event that one of its `continueWhen`, `compensateWhen` or `completedWhen` handlers takes has no step in `stepOf`, or when `stepOf` names a step that is not in `steps`. The error names the saga type and each event at fault. The starting event and `SagaTimeout` need no step. Without the check, an undeclared event would never be early, and P9 would come back unnoticed.
 - `earlyEventWindow: Duration` — declared once per saga type, beside `steps` and `stepOf`; default 15 minutes. How long an early event is retried before it is dead-lettered (§13.3, P19).
+- `compensationWindow: Duration` — declared once per saga type; by default the longer of 24 hours and twice its timeout (§19.3). How long the timeout scheduler keeps resuming a `COMPENSATING` saga after its last save before it gives up on it (§19.1, P20). A window no longer than the timeout fails the build with `INVALID_CONFIGURATION`, since the scheduler would give up on every compensating saga it found.
 - `failureReason: string | null` — set when `FAILED`.
 - `compensations: CompensationStack` — LIFO stack of step names, saved with the saga (§13.5, P7).
 
@@ -1185,10 +1186,13 @@ Runs periodically (Cron Trigger, or the `worker` role under the `saga-timeouts` 
 
 1. `sagaStore.loadTimedOut(threshold, { maxCount })` — find sagas with status IN (`RUNNING`, `COMPENSATING`) and `updated_at < threshold`. Keep each record's `version`.
 2. For each timed-out saga:
-   1. Check if saga has `compensateWhenSagaTimeout` handler (via routing table).
-   2. If yes → create `SagaTimeout` event, with `sagaVersion` = the version the query read → dispatch via `SagaEventHandler.handle()` (§13.3).
-   3. If no → `sagaStore.fail(sagaType, sagaId, 'timeout', version)`, a versioned write with the version the query read (§9.1). A conflict means the saga completed or moved on after the query, and the scheduler drops it (P11).
-3. If handling the `SagaTimeout` throws, the scheduler logs the error and leaves the saga as it is; it never marks the saga `FAILED` for it (P11). The query and the handling are not one write, so the saga may have ended or moved on in between: the handler then throws (`SagaAlreadyCompletedError` for an ended saga, or a conflict), and the saga is not timed out any more. A saga that still is timed out is found again by the next run.
+   1. A `COMPENSATING` saga whose `now − updatedAt` has reached its saga type's `compensationWindow` (§13.1) is given up on, below, without calling the handler (P20).
+   2. Check if saga has `compensateWhenSagaTimeout` handler (via routing table).
+   3. If yes → create `SagaTimeout` event, with `sagaVersion` = the version the query read → dispatch via `SagaEventHandler.handle()` (§13.3). For a `COMPENSATING` saga this resumes its stack (§13.2: `COMPENSATING` + `compensateWhen` stays `COMPENSATING`). Each entry it pops is saved, so `updatedAt` moves with it, and a saga that keeps making progress is never given up on.
+   4. If no → `sagaStore.fail(sagaType, sagaId, 'timeout', version)`, a versioned write with the version the query read (§9.1). A conflict means the saga completed or moved on after the query, and the scheduler drops it (P11).
+3. If handling the `SagaTimeout` throws a retryable error (§22.1), the scheduler logs it and leaves the saga as it is; the next run finds it again if it is still timed out, and resumes it (P11). If it throws a non-retryable one, another run can't succeed, so the scheduler gives up on the saga at once (P20). The query and the handling are not one write, so the saga may have ended or moved on in between: the handler then throws `SagaAlreadyCompletedError`, which is non-retryable, or a conflict, which is retryable. Giving up reloads the saga first, so one that has ended is left as it is.
+
+**Giving up** (P20): the scheduler reloads the saga. If it is still `RUNNING` or `COMPENSATING`, it calls `sagaStore.fail(sagaType, sagaId, 'compensation-stuck', version)`, a versioned write with the version it reloaded, and writes a dead letter (§21.1) in the same unit of work (§11.4): `handlerName` the saga type's handler, `eventType` `SagaTimeout`, `eventId` the ID of the `SagaTimeout` it dispatched (a new one when it gave up without calling the handler), `errorCode` `SAGA_COMPENSATION_STUCK`, the error that stopped it, and a payload with `sagaType`, `sagaId` and the step names still on the stack. `fail` leaves `compensations` as it is, so a `FAILED` saga whose stack isn't empty is one whose compensations didn't all run. A conflict, or a saga that has ended, leaves it as it is: it moved on, and a run finds it again if it is still timed out. An operator who has fixed the cause replays the dead letter (§21.2).
 
 **The claim** (P12): `compensateWhenSagaTimeout` first saves the saga `COMPENSATING`, a versioned write with `expectedVersion = sagaVersion` that dispatches nothing, and only then pops the stack (§13.3). Dispatching the first compensation before that save would let a late event complete the saga in between, and the compensation would already be sent. After the claim, a late event conflicts with it, reloads, and finds the saga `COMPENSATING` (§13.2). A conflict on the claim itself means the saga moved on after the query: the scheduler drops it, without a retry.
 
@@ -1211,7 +1215,7 @@ SagaTimeout: extends DomainEvent
 
 ### 19.3 Configurable Timeout
 
-Per saga type — separate `SagaTimeoutScheduler` instances with different `timeoutMs`.
+Per saga type — separate `SagaTimeoutScheduler` instances with different `timeoutMs`. Each saga type's `compensationWindow` (§13.1) defaults to the longer of 24 hours and twice its timeout (P20).
 
 ---
 
@@ -1287,6 +1291,8 @@ executeWithRetry(handlerName, event, operation) → T
 
 **Replay:** `replay(id)` loads the entry, loads its event from the event store by ID (`loadByIds`, §3.2), and hands it to the handler named in the entry, as the queue consumer would. On success the entry is deleted; on failure it stays, with the new error. A handler's idempotency applies as usual, so replaying an event the handler has since marked is a repeat (§14.2). An early saga event dead-lettered after its window (P19) is handled this way once the step before it is saved.
 
+An entry with code `SAGA_COMPENSATION_STUCK` (§19.1, P20) has no stored event. `replay(id)` loads its saga and has the saga handler run the compensations still on its stack, newest first, removing each from `compensations` with a versioned save as it succeeds, as compensation does (§13.5). The saga stays `FAILED`. On success the entry is deleted; on failure it stays, with the new error, and the steps that did run are off the stack.
+
 ### 21.3 RetryPolicy
 
 ```
@@ -1315,8 +1321,8 @@ Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter.
 
 ### 22.2 Error Codes
 
-**Domain (20 codes):**
-`COMMAND_ALREADY_PROCESSED`, `INVALID_EVENT_ID`, `INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`, `AGGREGATE_ALREADY_EXISTS`, `AGGREGATE_NOT_FOUND`, `INVALID_AGGREGATE_STATE`, `COMMAND_VALIDATION`, `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID`, `INVALID_COMMAND_CAUSATION_ID`, `SAGA_ALREADY_COMPLETED`, `SAGA_ALREADY_STARTED`, `SAGA_NOT_STARTED`, `COMPENSATION_FAILED`, `SAGA_TIMEOUT`, `INVALID_SAGA_TRANSITION`, `VALUE_OBJECT_INVALID`, `INCOMPARABLE_VALUE`, `VALUE_OBJECT_CONSTRUCTION_FAILED`.
+**Domain (21 codes):**
+`COMMAND_ALREADY_PROCESSED`, `INVALID_EVENT_ID`, `INVALID_CORRELATION_ID`, `INVALID_CAUSATION_ID`, `AGGREGATE_ALREADY_EXISTS`, `AGGREGATE_NOT_FOUND`, `INVALID_AGGREGATE_STATE`, `COMMAND_VALIDATION`, `INVALID_COMMAND_ID`, `INVALID_COMMAND_CORRELATION_ID`, `INVALID_COMMAND_CAUSATION_ID`, `SAGA_ALREADY_COMPLETED`, `SAGA_ALREADY_STARTED`, `SAGA_NOT_STARTED`, `COMPENSATION_FAILED`, `SAGA_COMPENSATION_STUCK`, `SAGA_TIMEOUT`, `INVALID_SAGA_TRANSITION`, `VALUE_OBJECT_INVALID`, `INCOMPARABLE_VALUE`, `VALUE_OBJECT_CONSTRUCTION_FAILED`.
 
 **Concurrency (3 codes):**
 `OPTIMISTIC_CONCURRENCY`, `CONCURRENT_MODIFICATION`, `SAGA_EVENT_EARLY`.
@@ -1665,6 +1671,7 @@ CorrelationTrace.formatTree(tree) → string  // human-readable
 - State-mode aggregates have `stateRepositoryFactory`.
 - Sagas have at least one `startsWhen` handler.
 - Sagas declare `steps`, and every event a `continueWhen`, `compensateWhen` or `completedWhen` handler takes has a step in `stepOf` (§13.1). A saga type that breaks this fails the build with `SAGA_STEPS_UNDECLARED`, not a warning (P9).
+- A saga type's `compensationWindow` is longer than its timeout (§13.1). One that isn't fails the build with `INVALID_CONFIGURATION` (P20).
 - Projections have at least one `on[EventName]` handler.
 - All referenced event types are registered in `EventRegistry`.
 

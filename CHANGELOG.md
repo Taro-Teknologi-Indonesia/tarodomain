@@ -2,6 +2,12 @@
 
 Changes to the TaroDomain specification. Each entry names the README sections it changes and, in brackets, the problem it fixes from the plan's Problems to fix table (P1, P2 …).
 
+## Unreleased (v2.1.0)
+
+### Changes
+
+- §13.1, §19.1, §19.3, §21.2, §22.2, §29.1: a timed-out `COMPENSATING` saga is resumed while its saga type's `compensationWindow` lasts (default: the longer of 24 hours and twice its timeout). Past it, or at once on a non-retryable error from the timeout handler, the scheduler gives up: it reloads the saga, fails it with reason `compensation-stuck` (a versioned write) and writes a `SAGA_COMPENSATION_STUCK` dead letter in the same unit of work, keeping the unrun steps on the stack. Replaying that dead letter runs them. A retryable error still leaves the saga for the next run (P20)
+
 ## v2.0.0 (2026-12-03)
 
 ### Breaking
