@@ -27,7 +27,7 @@ Feature: Event store
     When events E1, E2 and E3 are appended to S with expectedVersion 2
     Then appendToStream returns an AppendResult whose streamId is S and whose version is 5
     And its events are 3 EventRefs, in append order: E1's, E2's and E3's
-    And each EventRef holds its event's id as eventId, its eventName as eventType, and S as streamId
+    And each EventRef holds its event's id as eventId, its eventName as eventType, S as streamId, and its version in S as version: 3, 4 and 5
 
   @event-store.append-atomic
   Scenario: An append of several events where one can't be written keeps none of them

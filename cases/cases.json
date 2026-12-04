@@ -15,7 +15,7 @@
       "problems": [
         "P2"
       ],
-      "summary": "The derived ID of a command a saga creates matches §2.2's test vector: TransferSaga, event 0190a5b2-7c3e-7000-8000-000000000001, index 0, 2026-01-01T00:00:00.000Z gives 019b76da-a800-7c31-920e-4dc7d8a061fd; the event ID in upper case gives the same ID, because the name uses it in lower-case canonical form."
+      "summary": "The derived ID of a command a saga creates matches the test vectors: TransferSaga, event 0190a5b2-7c3e-7000-8000-000000000001, index 0, 2026-01-01T00:00:00.000Z gives 019b76da-a800-7c31-920e-4dc7d8a061fd (§2.2's vector), and index 10, 2026-01-01T00:00:00.123Z gives 019b76da-a87b-792a-b6cf-b02a943ffbe3, so the index is named in decimal and the milliseconds count; the event ID in upper case gives the same ID, because the name uses it in lower-case canonical form."
     },
     {
       "id": "ids.compensation-command-vector",
@@ -76,7 +76,7 @@
         "§2.2"
       ],
       "problems": [],
-      "summary": "An event or command created without an id gets a new UUIDv7; an event created without a correlationId gets a new one, and without a causationId has causationId null."
+      "summary": "An event or a command created without an id gets a new UUIDv7, without a correlationId a new one, and without a causationId has causationId null; a second one created the same way gets a different id and correlationId."
     },
     {
       "id": "envelope.invalid-ids-rejected",
@@ -116,7 +116,7 @@
         "§2.1"
       ],
       "problems": [],
-      "summary": "rehydrate(data, init) builds an event with the stored fields without calling its constructor, keeps the envelope validations (an id that isn't a UUID is INVALID_EVENT_ID) and returns it frozen."
+      "summary": "rehydrate(data, init) builds an event or a command with the stored fields without calling its constructor, keeps the envelope validations (an id that isn't a UUID is INVALID_EVENT_ID for an event, INVALID_COMMAND_ID for a command) and returns it frozen."
     },
     {
       "id": "envelope.command-name-round-trip",
@@ -136,6 +136,15 @@
       ],
       "problems": [],
       "summary": "A command serializes to command_id, command_type (its commandName), causation_id, correlation_id, data (its business fields), metadata and timestamp as an ISO 8601 string."
+    },
+    {
+      "id": "envelope.command-frozen",
+      "kind": "contract",
+      "sections": [
+        "§2.2"
+      ],
+      "problems": [],
+      "summary": "A command is frozen, with its metadata and business fields, once it is dispatched or rehydrated: a change to any of them fails and leaves the value as it was."
     },
     {
       "id": "envelope.context-enriches-events",
@@ -199,7 +208,7 @@
         "§2.1"
       ],
       "problems": [],
-      "summary": "CorrelationTrace.trace returns one entry per event of the correlation ID, in position order, with causationId and commandCausationId; buildTree returns a root node (id the correlation ID) under which each command, a distinct causationId, hangs below the event named by its events' commandCausationId, or below the root when that is null or not among the entries, and each event below its command: for §28.2's chain, root → command cmd-1 → event evt-1 → command cmd-2 → event evt-2."
+      "summary": "CorrelationTrace.trace returns one entry per event of the correlation ID, in position order, with causationId and commandCausationId; buildTree returns a root node (id the correlation ID) under which each command, a distinct causationId, hangs below the event named by its events' commandCausationId, or below the root when that is null or not among the entries, and each event below its command, or below the root when its causationId is null: for §28.2's chain, root → command cmd-1 → event evt-1 → command cmd-2 → event evt-2, and an event with causationId null directly under the root."
     },
     {
       "id": "value-object.value-deeply-frozen",
@@ -282,7 +291,7 @@
         "§5.2"
       ],
       "problems": [],
-      "summary": "loadFromHistory calls each event's on<EventName> method in order and counts it in version, but queues none of them as uncommitted."
+      "summary": "loadFromHistory calls each event's on<EventName> method in order and counts it in version, but queues none of them as uncommitted; with a snapshotVersion the version is set to it first, so 3 events after snapshotVersion 5 give version 8."
     },
     {
       "id": "aggregate.throwing-handler-changes-nothing",
@@ -309,7 +318,7 @@
         "§5.4"
       ],
       "problems": [],
-      "summary": "toSnapshot returns the aggregate's version and, as data, its own public fields through JSON (dates as strings) without id, and toSnapshotState's result under the key \"#private\"."
+      "summary": "toSnapshot returns the aggregate's version and, as data, its own public fields through JSON (dates as strings, value objects as their value) without id, and toSnapshotState's result under the key \"#private\"."
     },
     {
       "id": "aggregate.restore-snapshot",
@@ -321,6 +330,15 @@
       "summary": "restoreSnapshot(data, version) assigns data's public fields but never id or \"#private\", passes the \"#private\" value to restoreSnapshotState, sets the version and clears the uncommitted events."
     },
     {
+      "id": "aggregate.snapshot-round-trip",
+      "kind": "contract",
+      "sections": [
+        "§5.4"
+      ],
+      "problems": [],
+      "summary": "A new aggregate given restoreSnapshot with what another one's toSnapshot returned has the same public fields and private state, the same version and committedVersion, and no uncommitted events."
+    },
+    {
       "id": "event-store.append-and-load-stream",
       "kind": "contract",
       "sections": [
@@ -329,6 +347,24 @@
       ],
       "problems": [],
       "summary": "Events appended to a stream load back in version order with every envelope field; loadStream from version n returns the events after n, and with no version the whole stream."
+    },
+    {
+      "id": "event-store.append-result",
+      "kind": "contract",
+      "sections": [
+        "§3.2"
+      ],
+      "problems": [],
+      "summary": "appendToStream returns an AppendResult { streamId, version, events }: the stream's ID, its version after the append, and an EventRef per appended event in append order, with the event's id as eventId, its eventName as eventType, the stream as streamId and its version in the stream as version."
+    },
+    {
+      "id": "event-store.append-atomic",
+      "kind": "contract",
+      "sections": [
+        "§7.2"
+      ],
+      "problems": [],
+      "summary": "In a store whose appends are all-or-nothing (D1's batch, InMemory), an append of several events where one can't be written stores none of them, and the stream's version is unchanged."
     },
     {
       "id": "event-store.stream-id-convention",
@@ -357,7 +393,7 @@
         "§16.1"
       ],
       "problems": [],
-      "summary": "An append whose expectedVersion isn't the stream's version throws OPTIMISTIC_CONCURRENCY (concurrency, retryable) and appends nothing."
+      "summary": "An append whose expectedVersion isn't the stream's version, behind it or ahead of it, throws OPTIMISTIC_CONCURRENCY (concurrency, retryable) and appends nothing."
     },
     {
       "id": "event-store.new-stream-race-conflicts",
@@ -420,6 +456,25 @@
       "summary": "loadStreamAfterEvent(streamId, afterEventId) returns that stream's or category's events after the given event's position, in position order."
     },
     {
+      "id": "event-store.unknown-cursor-event",
+      "kind": "contract",
+      "sections": [
+        "§3.2"
+      ],
+      "problems": [],
+      "summary": "loadAll with a fromEventId, or loadStreamAfterEvent with an afterEventId, that isn't in the store throws EVENT_LOAD_FAILED with the ID in its context, and never reads from the start instead."
+    },
+    {
+      "id": "event-store.load-after-position",
+      "kind": "contract",
+      "sections": [
+        "§3.2",
+        "§18.1"
+      ],
+      "problems": [],
+      "summary": "loadAllAfterPosition(p) returns every event whose position is above p, and loadStreamAfterPosition(streamId, p) that stream's, in position order."
+    },
+    {
       "id": "event-store.no-cursor-reads-from-start",
       "kind": "contract",
       "sections": [
@@ -455,7 +510,7 @@
         "§3.2"
       ],
       "problems": [],
-      "summary": "loadByIds returns the events in the order the IDs were given."
+      "summary": "loadByIds returns the events in the order the IDs were given, and leaves out IDs not in the store without throwing."
     },
     {
       "id": "event-store.upcasters-chain",
@@ -475,6 +530,15 @@
       ],
       "problems": [],
       "summary": "EventRegistry.knows(type) is true when any version of the type is registered; knows(type, version) is true when that version is registered or upcasters lead from it to a registered version; both are false otherwise, as for an unregistered type or a version whose upcasters lead to no registered version."
+    },
+    {
+      "id": "event-store.registry-deserialize-errors",
+      "kind": "contract",
+      "sections": [
+        "§3.4"
+      ],
+      "problems": [],
+      "summary": "EventRegistry.deserialize throws UNKNOWN_EVENT_TYPE for an event type not registered, and EVENT_VERSION_MISMATCH for a registered type whose stored version is neither registered nor upcast by upcasters to a registered version; a version upcasters lead to a registered one deserializes at that version."
     },
     {
       "id": "event-store.subscriptions",
@@ -561,7 +625,16 @@
         "§8.1"
       ],
       "problems": [],
-      "summary": "list returns the snapshots of one sourceUuid and sourceType; deleteAll removes them, after which count is 0 and loadLatest returns null, and leaves other sources' snapshots."
+      "summary": "list returns the snapshots of one sourceUuid and sourceType, newest first; deleteAll removes them, after which count is 0 and loadLatest returns null, and leaves other sources' snapshots."
+    },
+    {
+      "id": "snapshot-store.list-paging",
+      "kind": "contract",
+      "sections": [
+        "§8.1"
+      ],
+      "problems": [],
+      "summary": "list skips offset snapshots (default 0) and returns at most maxCount (default 100), newest first: of versions 1 to 120, no options give 120 down to 21, and { maxCount: 10, offset: 5 } gives 115 down to 106."
     },
     {
       "id": "repository.load-from-snapshot",
@@ -592,6 +665,15 @@
       "summary": "loadOrNull returns null for an aggregate with no snapshot and no events, and the aggregate otherwise."
     },
     {
+      "id": "repository.exists",
+      "kind": "contract",
+      "sections": [
+        "§6.1"
+      ],
+      "problems": [],
+      "summary": "Repository.exists returns true for an aggregate with events and false for an ID with no snapshot and no events, without throwing."
+    },
+    {
       "id": "repository.save-without-changes",
       "kind": "contract",
       "sections": [
@@ -599,6 +681,25 @@
       ],
       "problems": [],
       "summary": "Saving an aggregate with no uncommitted events appends nothing, publishes nothing and saves no snapshot."
+    },
+    {
+      "id": "repository.save-order",
+      "kind": "contract",
+      "sections": [
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "EventSourcedRepository.save calls eventStore.appendToStream(streamId, changes, committedVersion), then eventBus.publishAll(changes), then markChangesAsCommitted, then snapshotStore.save when the new version is a multiple of snapshotEvery."
+    },
+    {
+      "id": "repository.context-cleared-after-save",
+      "kind": "contract",
+      "sections": [
+        "§6.2",
+        "§5.2"
+      ],
+      "problems": [],
+      "summary": "save clears the aggregate's execution context, with changes, without changes and when the append throws, so a later raise outside a pipeline takes the ambient context."
     },
     {
       "id": "repository.snapshot-every",
@@ -714,6 +815,15 @@
       "summary": "complete sets the status COMPLETED and completedAt, and fail the status FAILED and failureReason; each bumps the version, so a run that loaded before them conflicts on its next save; on a saga already in that status they change nothing."
     },
     {
+      "id": "saga-store.complete-or-fail-ended-or-missing",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [],
+      "summary": "complete on a FAILED saga and fail on a COMPLETED one change nothing and throw SagaAlreadyCompletedError; complete or fail on a saga that isn't stored throws SagaNotStartedError and stores nothing."
+    },
+    {
       "id": "saga-store.versioned-fail-conflicts",
       "kind": "contract",
       "sections": [
@@ -723,7 +833,7 @@
       "problems": [
         "P11"
       ],
-      "summary": "fail with an expectedVersion other than the stored one throws OPTIMISTIC_CONCURRENCY and leaves the saga as it is."
+      "summary": "fail with an expectedVersion other than the stored one throws OPTIMISTIC_CONCURRENCY and leaves the saga as it is, whatever its status: the version is checked first, so a FAILED or COMPLETED saga conflicts too."
     },
     {
       "id": "saga-store.started-at-kept",
@@ -733,7 +843,7 @@
         "§9.2"
       ],
       "problems": [],
-      "summary": "A saga's startedAt, set by its first save, is unchanged after every later save, complete and fail, so the compensating and late-step command IDs derived from it stay the same."
+      "summary": "startedAt is kept by every later save, complete and fail, and each of them moves updatedAt forward."
     },
     {
       "id": "saga-store.null-current-step",
@@ -795,6 +905,15 @@
       ],
       "problems": [],
       "summary": "loadByStatus returns the sagas of one status ordered by updated_at ascending."
+    },
+    {
+      "id": "saga-store.queries-filter-by-type",
+      "kind": "contract",
+      "sections": [
+        "§9.1"
+      ],
+      "problems": [],
+      "summary": "loadByStatus and loadTimedOut given the option sagaType return only that type's sagas; without it they return every type's."
     },
     {
       "id": "saga-store.delete-and-count",
@@ -943,6 +1062,18 @@
       "summary": "A second markProcessed for the same command ID changes nothing: getResult still returns the first result."
     },
     {
+      "id": "command-idempotency.legacy-mark-duplicate",
+      "kind": "contract",
+      "sections": [
+        "§14.1",
+        "§27.1"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "summary": "A processed_commands mark written before revision 2 has no result: getResult returns null for it, and a repeat of its command does not run the handler and answers status duplicate with events []."
+    },
+    {
       "id": "command-idempotency.delete-old",
       "kind": "contract",
       "sections": [
@@ -958,7 +1089,7 @@
         "§14.1"
       ],
       "problems": [],
-      "summary": "getProcessedAt(commandId) returns when the command was marked, and null for an unmarked ID; count() counts every mark and count(handlerName) one handler's; list(handlerName) returns that handler's marks only."
+      "summary": "getProcessedAt(commandId) returns when the command was marked, and null for an unmarked ID; getResult returns null for an unmarked ID; count() counts every mark and count(handlerName) one handler's; list(handlerName) returns that handler's marks only."
     },
     {
       "id": "command-idempotency.ttl-expired-runs-again",
@@ -978,6 +1109,16 @@
       ],
       "problems": [],
       "summary": "A written entry is found by get(eventId, handlerName), getById and list, and delete removes it."
+    },
+    {
+      "id": "dead-letters.list-order",
+      "kind": "contract",
+      "sections": [
+        "§21.1",
+        "§8.1"
+      ],
+      "problems": [],
+      "summary": "list(handlerName, options) returns that handler's dead letters oldest first, by created_at and then id; it returns at most maxCount (default 100) after skipping offset (default 0)."
     },
     {
       "id": "dead-letters.ids-never-reused",
@@ -1026,7 +1167,18 @@
         "§21.2"
       ],
       "problems": [],
-      "summary": "DeadLetterWriter.onFailure returns retry or dead-lettered by §21.2's four rules (non-retryable, SAGA_EVENT_EARLY, retryable below maxDeliveries, retryable at it; maxDeliveries defaults to 5), and the dead letter it writes holds the handler name, the event's ID and type, the event as payload, the error's code and message, and attempts = deliveries."
+      "summary": "DeadLetterWriter.onFailure returns retry or dead-lettered by §21.2's four rules (non-retryable, SAGA_EVENT_EARLY, retryable below maxDeliveries, retryable at it), with maxDeliveries at its default, 5; the dead letter it writes holds the handler name, the event's ID and type, the event as payload, the error's code and message, and attempts = deliveries."
+    },
+    {
+      "id": "dead-letters.no-in-process-retry",
+      "kind": "contract",
+      "sections": [
+        "§21.2",
+        "§10.5",
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "A delivery that fails is not retried in process: the handler runs once, onFailure is called once with deliveries 1 and returns retry, and the deliverer (the queue for the queue consumer, the next run for the CronDispatcher) delivers it again."
     },
     {
       "id": "dead-letters.replay",
@@ -1072,6 +1224,15 @@
       "summary": "A default RetryPolicy retries a call that fails retryably 3 times, after delays of 100, 200 and 400 ms, each within ±10%, then throws the last error; it doesn't retry a non-retryable error. shouldRetry is false for a non-retryable error and past the last attempt."
     },
     {
+      "id": "dead-letters.retry-policy-backoff-cap",
+      "kind": "contract",
+      "sections": [
+        "§21.3"
+      ],
+      "problems": [],
+      "summary": "With the default initialMs 100, multiplier 2 and maxMs 5000 (and maxRetries 8), withRetry waits 100, 200, 400, 800, 1600, 3200, 5000 and 5000 ms before the retries, each within ±10%: the delay doubles and never passes maxMs."
+    },
+    {
       "id": "leases.acquire-free",
       "kind": "contract",
       "sections": [
@@ -1097,6 +1258,15 @@
       ],
       "problems": [],
       "summary": "acquire after expires_at succeeds for a new holder."
+    },
+    {
+      "id": "leases.expiry-boundary",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "acquire by another holder succeeds only when expires_at < now: at expires_at = now it fails, at now − 1 it succeeds. renew by the holder succeeds while expires_at >= now: at expires_at = now it succeeds, at now − 1 it fails."
     },
     {
       "id": "leases.renew-held",
@@ -1186,6 +1356,17 @@
       "summary": "isActive is true between begin() and commit() or rollback(), and false after either. execute(work) begins a unit of work, runs work and commits, returning work's result; when work throws it rolls back, keeping none of the writes, and rethrows the error."
     },
     {
+      "id": "unit-of-work.execute-joins",
+      "kind": "contract",
+      "sections": [
+        "§11.4"
+      ],
+      "problems": [
+        "P15"
+      ],
+      "summary": "execute(work) inside an active unit of work begins no new one: it runs work in the active unit, returns its result or rethrows its error, and neither commits nor rolls back, leaving both to the unit's owner; isActive stays true."
+    },
+    {
       "id": "pipeline.strong-all-or-nothing",
       "kind": "contract",
       "sections": [
@@ -1241,6 +1422,15 @@
       "summary": "When the enqueue after an eventual command's commit fails, or the run dies after the commit and before the enqueue, the events and the mark stay in the store, and the CronDispatcher's next run reads them after the subscription's cursor and hands them to the handlers."
     },
     {
+      "id": "pipeline.eventual-enqueue-failure-logged",
+      "kind": "contract",
+      "sections": [
+        "§11.2"
+      ],
+      "problems": [],
+      "summary": "When the enqueue of the held events after an eventual command's commit fails, the failure is logged, not thrown: the dispatch answers status processed with the committed events, and the events and the mark stay in the store."
+    },
+    {
       "id": "pipeline.per-command-override",
       "kind": "contract",
       "sections": [
@@ -1251,15 +1441,35 @@
       "summary": "Framework.dispatch picks the pipeline from commandOverrides.get(command.class) ?? defaultConsistency: a command registered with consistency 'strong' under an eventual default runs in the StrongConsistencyPipeline, one registered 'eventual' under a strong default runs in the EventualConsistencyPipeline, and a command without an override runs in the default's pipeline."
     },
     {
-      "id": "pipeline.context-cleared",
+      "id": "pipeline.context-restored",
       "kind": "contract",
       "sections": [
+        "§5.5",
         "§11.1",
-        "§11.2",
+        "§11.2"
+      ],
+      "problems": [],
+      "summary": "Both pipelines run the handler in ExecutionContext.run: the handler sees correlationId, causationId (the command's id) and commandCausationId, and the enclosing context is back after it, whether it returned or threw; run brings the enclosing context back after its work throws."
+    },
+    {
+      "id": "pipeline.nested-context-restored",
+      "kind": "contract",
+      "sections": [
+        "§5.5",
+        "§11.1",
+        "§11.2"
+      ],
+      "problems": [],
+      "summary": "A nested command, dispatched by a saga from inside a strong command's publishAll and routed to either pipeline, runs with its own ExecutionContext; right after its dispatch returns or throws, the outer command's context (correlationId, causationId the outer command's id, commandCausationId) is set again, not the nested one's and not an empty one."
+    },
+    {
+      "id": "pipeline.context-async-local",
+      "kind": "contract",
+      "sections": [
         "§5.5"
       ],
       "problems": [],
-      "summary": "The pipeline sets the ExecutionContext to the command's correlationId, its id as causationId and its causationId as commandCausationId before the handler runs, and clears it after the handler, whether it returned or threw, so no ID is left set after dispatch ends; ExecutionContext.run brings the enclosing context back when its work throws."
+      "summary": "With async-local storage installed as the context storage, two commands dispatched at the same time whose handlers overlap each see only their own ExecutionContext, and their events carry their own correlationId."
     },
     {
       "id": "pipeline.mark-race-is-duplicate",
@@ -1286,6 +1496,28 @@
         "P5"
       ],
       "summary": "Dispatching a processed command ID again returns status duplicate with the first run's commandId and events; the handler does not run."
+    },
+    {
+      "id": "pipeline.strong-retry-finds-mark",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§14.1"
+      ],
+      "problems": [],
+      "summary": "Two strong runs of one command that both pass the check meet at the stream's version: the second run's save throws OptimisticConcurrencyError, its retry's idempotency check (step 2.1) finds the mark the first run committed, runs nothing, and answers status duplicate with the first run's commandId and events."
+    },
+    {
+      "id": "pipeline.already-processed-is-duplicate",
+      "kind": "contract",
+      "sections": [
+        "§14.1",
+        "§22.2"
+      ],
+      "problems": [
+        "P5"
+      ],
+      "summary": "COMMAND_ALREADY_PROCESSED from an adapter whose processed_commands insert hit the key is turned by the pipeline into the duplicate result read with getResult(commandId); it is not retried and never reaches the caller."
     },
     {
       "id": "pipeline.retry-on-conflict",
@@ -1316,6 +1548,27 @@
       ],
       "problems": [],
       "summary": "A command whose save throws OptimisticConcurrencyError on every attempt runs 4 times under the default of 3 retries, the first attempt and 3 retries; after the last the conflict goes up to the caller, and none of the command's events and no processed_commands mark are stored."
+    },
+    {
+      "id": "pipeline.concurrency-checker",
+      "kind": "contract",
+      "sections": [
+        "§11.5",
+        "§16.1",
+        "§16.2"
+      ],
+      "problems": [],
+      "summary": "ConcurrencyChecker.assert(expected, actual, streamId) returns when the versions match and throws OptimisticConcurrencyError when they don't; withRetry retries an operation that throws OptimisticConcurrencyError and returns its result, and runs one that throws a domain error once, rethrowing it."
+    },
+    {
+      "id": "pipeline.concurrency-defaults",
+      "kind": "contract",
+      "sections": [
+        "§11.5",
+        "§16.2"
+      ],
+      "problems": [],
+      "summary": "A ConcurrencyChecker created with no options has maxRetries 3, initialMs 10, multiplier 2 and maxMs 1000: computeDelay(0), (1) and (2) give 9–11, 18–22 and 36–44 ms, and computeDelay(7) 900–1100 ms, capped at 1000 rather than 1280."
     },
     {
       "id": "pipeline.compute-delay",
@@ -1404,7 +1657,7 @@
         "§29.1"
       ],
       "problems": [],
-      "summary": "build() fails, with an error listing the issue under its code and naming the registration, on a duplicate event type (DUPLICATE_EVENT_REGISTRATION), a duplicate aggregate, command, saga or projection registration (INVALID_CONFIGURATION), a state-mode aggregate without stateRepositoryFactory (MISSING_DEPENDENCY), a saga without a startsWhen handler and a projection without an on[EventName] handler (INVALID_CONFIGURATION), and an event type referenced but not registered in the EventRegistry (UNKNOWN_EVENT_TYPE)."
+      "summary": "build() fails, with an error listing the issue under its code and naming the registration, on a duplicate event type (DUPLICATE_EVENT_REGISTRATION), a duplicate aggregate, command, saga or projection registration (INVALID_CONFIGURATION), a state-mode aggregate without stateRepositoryFactory (MISSING_DEPENDENCY), a saga without a startsWhen handler and a projection without an on[EventName] handler (INVALID_CONFIGURATION), and an event type a projection or a saga handler takes but not registered in the EventRegistry (UNKNOWN_EVENT_TYPE)."
     },
     {
       "id": "validation.unused-event-warning",
@@ -1447,6 +1700,16 @@
       ],
       "problems": [],
       "summary": "The global snapshotEvery applies to every aggregate that sets none; an aggregate's own snapshotEvery overrides it for that aggregate."
+    },
+    {
+      "id": "builder.skip-validation",
+      "kind": "contract",
+      "sections": [
+        "§25.1",
+        "§29.1"
+      ],
+      "problems": [],
+      "summary": "skipValidation() and its alias disableValidation() build an app the FrameworkValidator would refuse, without running it."
     },
     {
       "id": "saga.starts-with-version-1",
@@ -1494,6 +1757,26 @@
       "summary": "When an event matches handlers of two kinds for a RUNNING saga, only the higher kind runs, by the priority completedWhen > compensateWhen > continueWhen > startsWhen."
     },
     {
+      "id": "saga.start-or-continue",
+      "kind": "contract",
+      "sections": [
+        "§13.1",
+        "§13.2"
+      ],
+      "problems": [],
+      "summary": "With no saga stored only startsWhen is looked for, so an event with both a startsWhen and a continueWhen handler starts the saga (RUNNING, version 1); with a saga stored the continueWhen handler takes it. An event only startsWhen takes, for a stored saga, throws SagaAlreadyStartedError and writes nothing."
+    },
+    {
+      "id": "saga.ended-saga-acked",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§13.2"
+      ],
+      "problems": [],
+      "summary": "An event for a COMPLETED saga, and for a FAILED saga one that is not a late step (a compensateWhen or startsWhen event, or one no handler takes), makes saga.handle throw SagaAlreadyCompletedError, which the handler doesn't let out: it writes nothing (no save, no mark), logs the event at info level and returns, so the event is acked and never dead-lettered."
+    },
+    {
       "id": "saga.early-event-retryable",
       "kind": "contract",
       "sections": [
@@ -1503,7 +1786,7 @@
       "problems": [
         "P9"
       ],
-      "summary": "An event whose step is after currentStep + 1 throws SAGA_EVENT_EARLY (retryable, with sagaType, sagaId, eventStep, currentStep), writes nothing and leaves no mark."
+      "summary": "For a RUNNING saga, an event whose step is after currentStep + 1 throws SAGA_EVENT_EARLY (retryable, with sagaType, sagaId, eventStep, currentStep), writes nothing and leaves no mark."
     },
     {
       "id": "saga.early-event-boundaries",
@@ -1514,7 +1797,7 @@
       "problems": [
         "P9"
       ],
-      "summary": "With steps \"reserve\", \"debit\", \"credit\", an event is early only when n > c + 1: an event at n = c + 1 (\"reserve\" with currentStep null, \"debit\" with \"reserve\"), at n = c or n < c, and a SagaTimeout, which has no step, with currentStep null, are handled as usual, with no SagaEventEarlyError."
+      "summary": "With steps \"reserve\", \"debit\", \"credit\", an event is early only for a RUNNING saga and only when n > c + 1: an event at n = c + 1 (\"reserve\" with currentStep null, \"debit\" with \"reserve\"), at n = c or n < c, and a SagaTimeout, which has no step, are handled as usual. On a COMPENSATING or FAILED saga with currentStep null, a success event for \"credit\" is a late step (held, or undone) and a failure event for it goes to compensateWhen, not early."
     },
     {
       "id": "saga.early-event-window",
@@ -1526,7 +1809,7 @@
       "problems": [
         "P19"
       ],
-      "summary": "Once now - occurredAt passes earlyEventWindow (default 15 minutes), an early event is dead-lettered with SAGA_EVENT_EARLY, left unmarked, and the handler returns."
+      "summary": "Once now - occurredAt reaches the saga type's earlyEventWindow, an early event is dead-lettered with SAGA_EVENT_EARLY, left unmarked, and the handler returns. The window is 15 minutes by default; a saga type that declares its own uses it: with 5 minutes an event 5 minutes old is dead-lettered, with 30 minutes one 15 minutes old is still retried."
     },
     {
       "id": "saga.compensation-window",
@@ -1566,13 +1849,26 @@
       "summary": "When another run marked the event first, the mark's key rejects the write, nothing is saved, and the event is acked as a repeat."
     },
     {
+      "id": "saga.strong-mark-rejected-reruns",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§11.5"
+      ],
+      "problems": [
+        "P10",
+        "P16"
+      ],
+      "summary": "Inside a strong command's unit of work, a saga event mark rejected by the processed_events key is not a repeat: the handler throws OptimisticConcurrencyError, and the outermost withRetry rolls the whole attempt back and runs it again from the idempotency check."
+    },
+    {
       "id": "saga.dispatch-failure-saves-nothing",
       "kind": "contract",
       "sections": [
         "§13.3"
       ],
       "problems": [],
-      "summary": "Outside a unit of work, when the dispatch of a continueWhen or completedWhen event's commands fails, the saga is not saved and keeps its version, the event is not marked, the error goes up so the event is not acked, and the next delivery handles it with the saga as it was."
+      "summary": "Outside a unit of work, when the dispatch of a startsWhen, continueWhen or completedWhen event's commands, or of a compensateWhen event's first entry's commands, fails, nothing is saved (no saga is created, or the stored one keeps its version), the event is not marked, the error goes up so the event is not acked, and the next delivery handles it with the saga as it was."
     },
     {
       "id": "saga.conflict-reloads",
@@ -1608,6 +1904,29 @@
         "P10"
       ],
       "summary": "Completing or failing a saga is written by the versioned save itself, with completedAt or failureReason; no separate complete or fail call."
+    },
+    {
+      "id": "saga.current-step-after-save",
+      "kind": "contract",
+      "sections": [
+        "§9.2",
+        "§13.1"
+      ],
+      "problems": [
+        "P9"
+      ],
+      "summary": "currentStep is set to stepOf(event) when a continueWhen or completedWhen handler handled the event on a RUNNING saga (\"reserve\" to \"debit\", \"debit\" to \"credit\"); the starting event leaves it null, and a compensateWhen event and a late step on a COMPENSATING or FAILED saga leave it as it was."
+    },
+    {
+      "id": "saga.failure-reason",
+      "kind": "contract",
+      "sections": [
+        "§9.2",
+        "§13.1",
+        "§13.3"
+      ],
+      "problems": [],
+      "summary": "failureReason is set by the save that makes the saga COMPENSATING, to the compensateWhen event's eventName (\"DebitFailed\") or \"timeout\" for a SagaTimeout's claim, and kept when the saga becomes FAILED; a saga with an empty stack goes straight to FAILED with the compensateWhen event's eventName."
     },
     {
       "id": "saga.compensation-one-entry-per-save",
@@ -1767,6 +2086,64 @@
       "summary": "An event the projection fails on during a rebuild is not retried across runs. With continueOnError false (the default) the rebuild stops there, leaves the cursor before the event, doesn't call onRebuildComplete, and returns completed false with failedEventId and error; with true the event is dead-lettered at once, whatever the error, and the rebuild goes on to completed true. eventsProcessed doesn't count the dead-lettered event."
     },
     {
+      "id": "rebuild.batch-size-default",
+      "kind": "contract",
+      "sections": [
+        "§20.1",
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "Without a batchSize a rebuild's catch-up reads batches of the CronDispatcher's default, 100: 250 events take 3 passes."
+    },
+    {
+      "id": "rebuild.rebuild-all",
+      "kind": "contract",
+      "sections": [
+        "§20.1"
+      ],
+      "problems": [],
+      "summary": "rebuildAll(projections, options) rebuilds each projection in the order given, one at a time, with the same options, and returns RebuildAllResult { results, completed }, completed true when every result is. With continueOnError false it stops after the first result that is not completed, and the projections after it have no result."
+    },
+    {
+      "id": "rebuild.rebuild-shards",
+      "kind": "contract",
+      "sections": [
+        "§20.1",
+        "§12.1"
+      ],
+      "problems": [],
+      "summary": "rebuildShards(shardManager, options) is rebuildAll over the shard manager's projections, in shard order."
+    },
+    {
+      "id": "rebuild.saga-instance-result",
+      "kind": "contract",
+      "sections": [
+        "§20.2"
+      ],
+      "problems": [],
+      "summary": "rebuildInstance returns SagaRebuildResult { sagaType, sagaId, eventsReplayed, status }, status the saga's status after the replay; when the events start no saga, status is null and the saga stays deleted."
+    },
+    {
+      "id": "rebuild.saga-marks-instance-only",
+      "kind": "contract",
+      "sections": [
+        "§20.2",
+        "§14.2"
+      ],
+      "problems": [],
+      "summary": "Rebuilding a saga clears only its own marks: deleteByHandler(sagaType, sagaId) leaves every other saga's marks in processed_events."
+    },
+    {
+      "id": "rebuild.saga-type-and-all",
+      "kind": "contract",
+      "sections": [
+        "§20.2",
+        "§9.1"
+      ],
+      "problems": [],
+      "summary": "rebuildType(sagaCtor) collects the IDs of every stored saga of the type with loadByStatus for each status, with sagaType, page by page, then runs rebuildInstance for each, one at a time, in the order collected, and returns SagaRebuildAllResult { sagaType, results }. rebuildAll(sagaCtors) is rebuildType for each, in the order given."
+    },
+    {
       "id": "timeout.claims-first",
       "kind": "contract",
       "sections": [
@@ -1777,6 +2154,19 @@
         "P12"
       ],
       "summary": "For a RUNNING saga, compensateWhenSagaTimeout first saves the saga COMPENSATING with expectedVersion = sagaVersion, dispatching nothing, then pops the stack."
+    },
+    {
+      "id": "timeout.empty-stack-claimed",
+      "kind": "contract",
+      "sections": [
+        "§9.2",
+        "§13.3",
+        "§19.1"
+      ],
+      "problems": [
+        "P12"
+      ],
+      "summary": "A timed-out RUNNING saga whose stack is empty is first claimed COMPENSATING with failureReason timeout, then saved FAILED with that reason, dispatching nothing."
     },
     {
       "id": "timeout.claim-conflict-dropped",
@@ -1920,7 +2310,27 @@
       "problems": [
         "P12"
       ],
-      "summary": "A SagaTimeout carries sagaType, sagaId, lastStep, sagaVersion and correlationId = sagaId, and is never stored."
+      "summary": "A SagaTimeout carries sagaType, sagaId, lastStep (the saga's currentStep as the scheduler's query read it, null when that is null), sagaVersion and correlationId = sagaId, and is never stored."
+    },
+    {
+      "id": "timeout.per-saga-type",
+      "kind": "contract",
+      "sections": [
+        "§19.3",
+        "§19.1"
+      ],
+      "problems": [],
+      "summary": "Each SagaTimeoutScheduler passes its own sagaType to loadTimedOut, so a scheduler with a short timeout never times out another saga type's sagas."
+    },
+    {
+      "id": "timeout.ended-before-handling",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§13.3"
+      ],
+      "problems": [],
+      "summary": "A saga that ended (COMPLETED or FAILED) between the scheduler's query and the handling of its SagaTimeout: the handler finds it ended, writes nothing, logs it at info level and returns, and the scheduler neither gives up on it nor writes a dead letter."
     },
     {
       "id": "catch-up.reads-by-position",
@@ -1932,7 +2342,37 @@
       "problems": [
         "P4"
       ],
-      "summary": "Catch-up resolves lastSeen to its position and handles the events after it in position order; lastSeen = null starts at the first position."
+      "summary": "Catch-up reads the events with a position above the cursor's lastPosition (loadAllAfterPosition for a $all cursor), in position order, so an event with an ID lower than lastSeen but a higher position is handled; a new cursor, lastSeen null and lastPosition 0, starts at the first position."
+    },
+    {
+      "id": "catch-up.ack-writes-position",
+      "kind": "contract",
+      "sections": [
+        "§18.1",
+        "§3.2"
+      ],
+      "problems": [
+        "P4"
+      ],
+      "summary": "ackSubscription(name, eventId) writes both lastSeen, the event's ID, and lastPosition, the event's position, read from the event as it acks: an event at position 7 gives lastPosition 7."
+    },
+    {
+      "id": "catch-up.deleted-stream-no-stall",
+      "kind": "contract",
+      "sections": [
+        "§18.1"
+      ],
+      "problems": [],
+      "summary": "A cursor reads by position, not through its last event: after deleteStream removes the stream of the cursor's last event, catch-up still reads the events with a position above lastPosition and advances."
+    },
+    {
+      "id": "catch-up.legacy-cursor-resolved",
+      "kind": "contract",
+      "sections": [
+        "§18.1"
+      ],
+      "problems": [],
+      "summary": "A cursor with lastSeen set and lastPosition 0 resolves lastSeen to its event's position once and stores it as lastPosition; when that event is gone, the read throws EVENT_LOAD_FAILED naming the subscription, rather than returning nothing."
     },
     {
       "id": "catch-up.has-more",
@@ -1952,7 +2392,7 @@
         "§18.3"
       ],
       "problems": [],
-      "summary": "A subscription whose streamId is a per-aggregate stream (\"BankAccount-acc-001\") or a category (\"BankAccount\") is read with loadStreamAfterEvent(streamId, lastSeen, batchSize), and only that stream's events after lastSeen are handed to the handler."
+      "summary": "A subscription whose streamId is a per-aggregate stream (\"BankAccount-acc-001\") or a category (\"BankAccount\") is read with loadStreamAfterPosition(streamId, lastPosition, batchSize), and only that stream's events with a position above lastPosition are handed to the handler."
     },
     {
       "id": "catch-up.advance-forward-only",
@@ -1973,13 +2413,40 @@
       "summary": "ensureAllSubscriptions creates a cursor, with lastSeen null, for each registered subscription that has none, leaves the others unchanged, and returns the names it created, [] when none; isCaughtUp is false while events remain after a cursor and true once none do; areAllCaughtUp is true only when every subscription is; getLagReport has an entry per subscription; reset(name) deletes the cursor and creates it again with lastSeen null."
     },
     {
+      "id": "catch-up.manager-cursors",
+      "kind": "contract",
+      "sections": [
+        "§18.2"
+      ],
+      "problems": [],
+      "summary": "register, get, list and delete keep and read cursors as subscribe, getSubscription, listSubscriptions and deleteSubscription do: get returns a created cursor (lastSeen null, lastPosition 0) and null for an unknown name, list returns the cursors in name order, and delete removes one."
+    },
+    {
+      "id": "catch-up.caught-up-own-stream",
+      "kind": "contract",
+      "sections": [
+        "§18.2"
+      ],
+      "problems": [],
+      "summary": "isCaughtUp for a stream subscription reads its own stream or category: events of other streams after its cursor leave it caught up, and an event of its own stream after the cursor makes it not caught up."
+    },
+    {
+      "id": "catch-up.lag-report",
+      "kind": "contract",
+      "sections": [
+        "§18.2"
+      ],
+      "problems": [],
+      "summary": "getLagReport returns subscriptions in name order, each with name, streamId, lastSeen, lastPosition, caughtUp, failedEventId and failedAttempts, and allCaughtUp, false while any subscription is behind."
+    },
+    {
       "id": "catch-up.retryable-stops",
       "kind": "contract",
       "sections": [
         "§18.3"
       ],
       "problems": [],
-      "summary": "A retryable error stops that subscription's pass at the event, for the next run, and the cursor records the event in failedEventId with failedAttempts 1."
+      "summary": "A retryable error stops that subscription's pass at the event, for the next run, and the cursor records the event in failedEventId with failedAttempts 1; another subscription in the same run is still read and advanced."
     },
     {
       "id": "catch-up.non-retryable-dead-lettered",
@@ -1999,7 +2466,7 @@
         "§21.2"
       ],
       "problems": [],
-      "summary": "Each run that fails on the same event adds 1 to failedAttempts; the run whose failure reaches maxDeliveries dead-letters the event, advances past it and clears failedEventId and failedAttempts, as a successful event does."
+      "summary": "Each run that fails on the same event adds 1 to failedAttempts; the run whose failure reaches maxDeliveries dead-letters the event, advances past it and clears failedEventId and failedAttempts, as a successful event does. A failure on an event other than failedEventId restarts the count: failedEventId is that event and failedAttempts 1."
     },
     {
       "id": "catch-up.moves-past-dead-lettered-early",
@@ -2023,6 +2490,15 @@
       "summary": "The BackpressureController's maxDurationMs defaults to 25000, maxEventsPerRun to 10000, maxPassesPerSubscription to 10 and the throttle delay to 0; a run stops at maxEventsPerRun events, at maxPassesPerSubscription batches of one subscription, and reads no further batch once maxDurationMs has passed, leaving the rest for the next run; it waits the throttle delay between two batches."
     },
     {
+      "id": "catch-up.backpressure-report",
+      "kind": "contract",
+      "sections": [
+        "§18.4"
+      ],
+      "problems": [],
+      "summary": "A BackpressureController run returns a BackpressureReport with eventsProcessed, durationMs, eventsPerSecond (eventsProcessed / (durationMs / 1000), 0 when durationMs is 0), stoppedBy and per-subscription name, eventsProcessed, passes and hasMore; stoppedBy is caught-up when every last pass had hasMore false, events or time when that budget ended the run, and passes when a subscription is still at hasMore after maxPassesPerSubscription passes."
+    },
+    {
       "id": "catch-up.overlapping-runs",
       "kind": "contract",
       "sections": [
@@ -2042,6 +2518,25 @@
       ],
       "problems": [],
       "summary": "A handled message is acked. On a failure the DeadLetterWriter decides with message.attempts: a retryable error below maxDeliveries calls message.retry with retryDelaySeconds and doesn't ack; a non-retryable error, or a retryable one on the maxDeliveries-th attempt, is dead-lettered and acked; SAGA_EVENT_EARLY is retried whatever the attempts. A message is never left neither acked nor retried."
+    },
+    {
+      "id": "queue-consumer.retry-delay-default",
+      "kind": "contract",
+      "sections": [
+        "§10.5"
+      ],
+      "problems": [],
+      "summary": "The queue consumer retries a message with message.retry({ delaySeconds }) set to its retryDelaySeconds, 30 when it is not given."
+    },
+    {
+      "id": "queue-consumer.undeserializable-message",
+      "kind": "contract",
+      "sections": [
+        "§10.5",
+        "§21.2"
+      ],
+      "problems": [],
+      "summary": "A message whose body doesn't deserialize goes to the DeadLetterWriter with handlerName $consumer, the body's event_id (a fresh UUIDv7 when it has no valid one), its event_type ('' when none) and the raw body as payload; UNKNOWN_EVENT_TYPE and EVENT_VERSION_MISMATCH are non-retryable, so the message is dead-lettered and acked at once."
     },
     {
       "id": "wake-up-bus.one-message-per-correlation",
@@ -2144,6 +2639,37 @@
       "summary": "Without x-command-id a POSTed command's ID is a fresh UUIDv7, so the same request POSTed twice is two commands, each answered processed."
     },
     {
+      "id": "http.command-routing",
+      "kind": "contract",
+      "sections": [
+        "§26.1"
+      ],
+      "problems": [],
+      "summary": "Commands are POSTed to /commands/{commandName}: 200 for processed and duplicate; a name with no registered command 404 COMMAND_HANDLER_NOT_REGISTERED; a body that isn't a JSON object 400 COMMAND_VALIDATION; any other path or method 404."
+    },
+    {
+      "id": "http.migrate",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§27.4"
+      ],
+      "problems": [],
+      "summary": "POST /migrate runs provider.initialize() and answers 200 { status: ok, revision } only when the framework was built with a migrate token and the request carries authorization: Bearer <token>; without a configured token, or with a wrong or missing header, it answers 404 and runs nothing."
+    },
+    {
+      "id": "http.cloudflare-scheduled",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§21.1",
+        "§19.1",
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "The Cloudflare worker's scheduled handler runs the CronDispatcher's catch-up, the saga timeout scheduler and the cleanup job."
+    },
+    {
       "id": "http.health",
       "kind": "contract",
       "sections": [
@@ -2210,7 +2736,7 @@
         "P5",
         "P9"
       ],
-      "summary": "Each of the 55 codes of §22.2 has its category's retryable flag and HTTP status: 21 domain codes (not retryable, 400), 3 concurrency codes (retryable, 409), 18 infrastructure codes (retryable, 500) and 13 configuration codes, SCHEMA_MISMATCH among them (not retryable, 500). COMMAND_ALREADY_PROCESSED is domain and not retryable, SAGA_EVENT_EARLY is concurrency and retryable."
+      "summary": "Each of the 56 codes of §22.2 has its category's retryable flag and HTTP status: 21 domain codes (not retryable, 400), 3 concurrency codes (retryable, 409), 19 infrastructure codes, INTERNAL_ERROR among them (retryable, 500) and 13 configuration codes, SCHEMA_MISMATCH among them (not retryable, 500). COMMAND_ALREADY_PROCESSED is domain and not retryable, SAGA_EVENT_EARLY is concurrency and retryable."
     },
     {
       "id": "errors.unknown-error-retried",
@@ -2220,6 +2746,26 @@
       ],
       "problems": [],
       "summary": "An error that isn't a FrameworkError counts as infrastructure and is retried."
+    },
+    {
+      "id": "errors.user-defined-code",
+      "kind": "contract",
+      "sections": [
+        "§22.3",
+        "§22.1"
+      ],
+      "problems": [],
+      "summary": "A user-defined error extending DomainError with its own code keeps category domain: not retryable, HTTP 400."
+    },
+    {
+      "id": "errors.non-framework-http-answer",
+      "kind": "contract",
+      "sections": [
+        "§22.3",
+        "§26.1"
+      ],
+      "problems": [],
+      "summary": "An error that is not a FrameworkError reaches an HTTP caller as 500 with code INTERNAL_ERROR, category infrastructure, retryable true and message \"Internal error\", and nothing of the original error."
     },
     {
       "id": "errors.log-level",
@@ -2247,7 +2793,17 @@
         "§23.2"
       ],
       "problems": [],
-      "summary": "A singleton is one instance per root container, the same when resolved from a scope; a transient is a new instance on every resolve; a request binding is one instance per scope, different in different scopes."
+      "summary": "A singleton is one instance per root container, the same when resolved from a scope; bindInstance's instance is returned by every resolve, from the root or a scope; a transient is a new instance on every resolve; a request binding is one instance per scope, different in different scopes."
+    },
+    {
+      "id": "di.request-from-root",
+      "kind": "contract",
+      "sections": [
+        "§23.2",
+        "§22.2"
+      ],
+      "problems": [],
+      "summary": "Resolving a request binding from the root container throws INVALID_CONFIGURATION and keeps no instance in the root; from a scope it resolves."
     },
     {
       "id": "di.circular-dependency",
@@ -2284,6 +2840,17 @@
       "summary": "After the adapter's migrations, tarodomain_schema_revision has one row for each revision of model.json, and a database's revision is the highest one."
     },
     {
+      "id": "schema.revision-row-atomic",
+      "kind": "contract",
+      "sections": [
+        "§27.4"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "A migration inserts its revision's tarodomain_schema_revision row in the same transaction as its change: a migration that fails leaves neither its change nor its row."
+    },
+    {
       "id": "schema.fills-older-rows",
       "kind": "contract",
       "sections": [
@@ -2296,6 +2863,29 @@
         "Schema"
       ],
       "summary": "Rows written at an earlier revision read back after the later ones as model.json's fills say: a saga gets version 1 and an empty stack, a command mark a null result, the sequenced event-position counter the highest position, and every snapshot is kept under revision 4's key."
+    },
+    {
+      "id": "schema.join-applies-missing",
+      "kind": "contract",
+      "sections": [
+        "§27.4",
+        "§24.1"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "Joining a database made by another tool that matches model.json at its revision, the adapter starts and applies the revisions it lacks. A database with TaroDomain tables and no tarodomain_schema_revision is at revision 2 when sagas.version exists and 1 otherwise, and revision 3's migration inserts the rows for 1, 2 and 3."
+    },
+    {
+      "id": "schema.autonumber-not-reused",
+      "kind": "contract",
+      "sections": [
+        "§27.2"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "An autonumber (events.position at-insert, events.seq sequenced, dead_letters.id) is never given again: a row inserted after another's transaction rolled back, or after the row was deleted, gets a greater key."
     },
     {
       "id": "schema.refuses-unknown-revision",

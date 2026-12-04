@@ -370,6 +370,7 @@ Files: README.md (§2.2, §3.1, §3.2, §3.4, §5.1, §5.5, §8.1, §9.1, §9.2,
 [x] The four contradicting scenarios fixed, with their cases' summaries; python3 cases/check.py passes (242 cases), and npm run check parses every feature
 Step S6.8 · Cases for the second audit
 Files: cases/cases.json, conformance/features/*.feature
-[ ] A case, or a row of one, for each rule the audit found missing or partial, and for each S6.7 decision
-[ ] python3 cases/check.py passes, and npm run check parses every feature
+[x] A case, or a row of one, for each rule the audit found missing or partial, and for each S6.7 decision: 59 new cases and about 30 extended, written by three agents in parallel worktrees, each owning its own feature files and recording its case-list changes in a file of its own, so the merge had no conflict. pipeline.context-cleared becomes pipeline.context-restored (unreleased, so renamed)
+[x] The case writers' remarks, where the spec was silent, decided in the spec before commit: command envelope defaults, EventRef.version, exists, save clears the context, updatedAt, loadTimedOut without offset, a body with no event_type, a timeout on an empty stack, eventsPerSecond, RetryPolicy's cap then jitter, shard order, disableValidation
+[x] python3 cases/check.py passes (301 cases), and npm run check parses every feature
 [ ] A third audit, of what S6.7 and S6.8 changed, finds no rule without a case

@@ -67,6 +67,20 @@ Feature: Repository
     And then snapshotStore.save, with a snapshot at version 3
     And the aggregate has no uncommitted events
 
+  @repository.context-cleared-after-save
+  Scenario Outline: save clears the aggregate's execution context, whatever happens
+    Given an aggregate loaded inside a command whose ExecutionContext has correlationId C
+    And <case>
+    When the repository saves it
+    And outside any pipeline, with the ambient ExecutionContext C2, the aggregate raises an event
+    Then that event has correlationId C2, not C
+
+    Examples:
+      | case                                                |
+      | the aggregate has uncommitted events                |
+      | the aggregate has no uncommitted events             |
+      | the event store's append throws, and save rethrows  |
+
   @repository.snapshot-every
   Scenario Outline: A save writes a snapshot when the new version is a multiple of snapshotEvery
     Given a repository with snapshotEvery = 3

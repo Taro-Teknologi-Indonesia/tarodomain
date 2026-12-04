@@ -205,6 +205,7 @@ Feature: Catch-up subscription
     And stoppedBy is <stoppedBy>
     And eventsProcessed is <events>
     And the entry of "orders" in subscriptions has eventsProcessed <events>, passes <passes> and hasMore <hasMore>
+    And eventsPerSecond is eventsProcessed / (durationMs / 1000), or 0 when durationMs is 0
 
     Examples:
       | setting                                                   | count | stoppedBy | events | passes | hasMore |

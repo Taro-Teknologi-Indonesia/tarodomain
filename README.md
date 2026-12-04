@@ -207,7 +207,7 @@ HTTP POST → Command → Pipeline → Handler → Aggregate.raise() → Event
 
 **Purpose:** Immutable intent to change system state. Can be rejected.
 
-**Properties:** Same envelope as DomainEvent (`id`, `correlationId`, `causationId`, `metadata`, `timestamp`), plus business fields.
+**Properties:** Same envelope as DomainEvent (`id`, `correlationId`, `causationId`, `metadata`, `timestamp`), plus business fields. The defaults are the event's too: a fresh UUIDv7 `id`, a fresh `correlationId` (a new trace root) and `causationId` null.
 
 **Difference from event:** Commands represent intent (future), events represent facts (past). Commands can be rejected; events cannot.
 
@@ -403,7 +403,7 @@ BatchDispatchResult: { results: (CommandDispatchResult | { status: 'failed', com
 
 ```
 CommandDispatchResult: { status: 'processed' | 'duplicate', commandId, events: EventRef[] }
-EventRef: { eventId, eventType, streamId, version }
+EventRef: { eventId, eventType, streamId, version }   // version: the event's version in its stream
 ```
 
 - `processed`: this dispatch ran the handler; `events` are the events it appended, in order.
@@ -514,7 +514,7 @@ Providers whose `UnitOfWork` defers writes keep the active unit of work in the s
 interface Repository<T extends AggregateRoot>:
   load(id) → T              // throws if not found
   save(aggregate) → void    // append events + publish + mark committed
-  exists(id) → boolean
+  exists(id) → boolean     // event-sourced: the stream has an event or a snapshot is stored
 ```
 
 ### 6.2 EventSourcedRepository\<T> (framework-provided)
@@ -539,6 +539,7 @@ interface Repository<T extends AggregateRoot>:
 4. `eventBus.publishAll(changes)`.
 5. `aggregate.markChangesAsCommitted()`.
 6. If `newVersion % snapshotEvery == 0` → `snapshotStore.save(...)` (non-critical).
+7. `aggregate._clearExecutionContext()`, also when step 2 returned early and when a step threw, so a later `raise` on the instance outside a pipeline takes the ambient context (§5.2), not the last command's.
 
 ### 6.3 StateRepository\<T> (user-implemented)
 
@@ -601,7 +602,7 @@ interface SnapshotStoreAdapter:
   count(sourceUuid, sourceType) → int
 ```
 
-**Lists.** Every store's list method (`list` here and in §14.1 and §21.1, `loadByStatus` and `loadTimedOut` in §9.1) takes `options: { maxCount?, offset? }`: it skips `offset` rows (default 0) and returns at most `maxCount` (default 100), in the order its comment names.
+**Lists.** Every store's list method (`list` here and in §14.1 and §21.1, and `loadByStatus` in §9.1) takes `options: { maxCount?, offset? }`: it skips `offset` rows (default 0) and returns at most `maxCount` (default 100), in the order its comment names. `loadTimedOut` takes `maxCount` (default 100) and no `offset`: its caller handles what it reads, and the next query starts from the oldest again.
 
 ### 8.2 Snapshot Types
 
@@ -646,9 +647,11 @@ SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }   //
 
 `currentStep` is the last step whose outcome the saga saved (§13.1), so a handler loading the saga can tell an early event from one it can handle (§13.3, P9). The save that finishes an event sets it to `stepOf(event)` when a `continueWhen` or `completedWhen` handler handled that event on a `RUNNING` saga. The starting event, a `compensateWhen` event and a late step (§13.2) leave it as it was.
 
-`failureReason` is set when compensation begins, by the save that makes the saga `COMPENSATING`: the `eventName` of the `compensateWhen` event, or `timeout` for a `SagaTimeout`. The saga keeps it when it becomes `FAILED`. A saga whose stack is empty goes straight to `FAILED` with that reason, and a saga failed without compensating has the reason `fail` was given (§19.1).
+`failureReason` is set when compensation begins, by the save that makes the saga `COMPENSATING`: the `eventName` of the `compensateWhen` event, or `timeout` for a `SagaTimeout`. The saga keeps it when it becomes `FAILED`. A saga whose stack is empty goes straight to `FAILED` with that reason: after a `compensateWhen` event, in the one save that finishes it; after a `SagaTimeout` on a `RUNNING` saga, in the save after the claim, since the claim (§19.1, P12) is always saved first, and a saga failed without compensating has the reason `fail` was given (§19.1).
 
 `compensations` is the compensation stack (§13.5, P7): a JSON array of step names, oldest first, in its own column, `sagas.compensations`, not inside `state`. The framework owns it and user state never holds it. An empty stack is `[]`.
+
+`updatedAt` is set to the current time by every `save`, `complete` and `fail` that writes; `startedAt` only by the first save.
 
 `version` is the saga row's version: 1 after the first save, and 1 higher after every `save`, `complete` and `fail`. A caller passes the `version` it loaded as `expectedVersion` to its next `save` (§9.1).
 
@@ -699,7 +702,7 @@ Implements `SubscribableEventBus`:
 Separate worker that consumes from the queue:
 
 1. Receive `MessageBatch<SerializedEvent>`.
-2. For each message: `EventRegistry.deserialize(body)` → `DomainEvent`. A body that doesn't deserialize (`SERIALIZATION_ERROR`, or `UNKNOWN_EVENT_TYPE` or `EVENT_VERSION_MISMATCH`, §3.4) goes to step 5 as a failure, with `handlerName` `$consumer`, the body's `event_id` (a fresh UUIDv7 when it has no valid one), its `event_type` (`''` when it has none) and the raw body as `payload`.
+2. For each message: `EventRegistry.deserialize(body)` → `DomainEvent`. A body that doesn't deserialize (`SERIALIZATION_ERROR` when it is not a JSON object; `UNKNOWN_EVENT_TYPE` when its `event_type` is missing or not registered; `EVENT_VERSION_MISMATCH`, §3.4) goes to step 5 as a failure, with `handlerName` `$consumer`, the body's `event_id` (a fresh UUIDv7 when it has no valid one), its `event_type` (`''` when it has none) and the raw body as `payload`.
 3. `inMemoryEventBus.publish(event)` — dispatch to projections/sagas.
 4. `message.ack()` — success.
 5. On failure: the `DeadLetterWriter` decides (§21.2), given the error and `message.attempts`. `retry` → `message.retry({ delaySeconds })`, with the consumer's `retryDelaySeconds` (default 30); `dead-lettered` → `ack()`. A message is never left unacked and unretried: on Cloudflare Queues that counts as delivered.
@@ -1220,7 +1223,7 @@ Wraps `CronDispatcher` with:
 BackpressureReport: { eventsProcessed, durationMs, eventsPerSecond, stoppedBy, subscriptions: { name, eventsProcessed, passes, hasMore }[] }
 ```
 
-`stoppedBy` is `caught-up` when every subscription's last pass had `hasMore` false, `time` or `events` when that budget ended the run, and `passes` when the run ended with a subscription still at `hasMore` after `maxPassesPerSubscription` passes.
+`eventsPerSecond` is `eventsProcessed / (durationMs / 1000)`, and 0 when `durationMs` is 0. `stoppedBy` is `caught-up` when every subscription's last pass had `hasMore` false, `time` or `events` when that budget ended the run, and `passes` when the run ended with a subscription still at `hasMore` after `maxPassesPerSubscription` passes.
 
 ---
 
@@ -1289,7 +1292,7 @@ rebuildShards(shardManager, options?) → RebuildAllResult
 - `callHooks` (default true): call steps 1 and 5. `resetIdempotency` (default true): run step 3. `batchSize` (default the CronDispatcher's) and `maxPasses` (default unlimited) bound step 4.
 - `continueOnError` (default false): an event the projection fails on during a rebuild is not retried across runs as catch-up does (§18.3). With false, the rebuild stops there, leaves the cursor before the event, skips step 5, and its `RebuildResult` names the event and the error. With true, the event is dead-lettered at once, whatever the error, and the rebuild goes on.
 - `maxPasses` reached before `hasMore` is false stops the rebuild there, without step 5.
-- `rebuildAll(projections, options)` rebuilds each projection in the order given, one at a time, with the same options. `RebuildAllResult`: `{ results: RebuildResult[], completed }`, `completed` true when every result is. With `continueOnError` false it stops after the first result that is not completed, and the projections after it have no result. `rebuildShards(shardManager, options)` is `rebuildAll` over the shard manager's projections, in shard order.
+- `rebuildAll(projections, options)` rebuilds each projection in the order given, one at a time, with the same options. `RebuildAllResult`: `{ results: RebuildResult[], completed }`, `completed` true when every result is. With `continueOnError` false it stops after the first result that is not completed, and the projections after it have no result. `rebuildShards(shardManager, options)` is `rebuildAll` over the shard manager's projections, in shard order. A shard manager holds one `ShardProjection` per shard of a sharded projection (§12.1), shards numbered 0 to `shardCount − 1`; shard order is that number.
 - `RebuildResult`: `{ projection, eventsProcessed, passes, completed, failedEventId?, error? }`. `completed` is true when step 4 ran until `hasMore` was false, whether or not `callHooks` let step 5 run. `eventsProcessed` counts the events the projection handled; a dead-lettered one is not counted.
 
 ### 20.2 SagaRebuilder
@@ -1363,7 +1366,7 @@ An entry with code `SAGA_COMPENSATION_STUCK` (§19.1, P20) has no stored event. 
 ```
 class RetryPolicy:
   shouldRetry(error, attempt) → boolean  // uses shouldRetry() from error hierarchy
-  computeDelay(attempt) → int             // exponential backoff + jitter
+  computeDelay(attempt) → int             // as §11.5: min(initialMs * multiplier^attempt, maxMs), then ±10% jitter
   withRetry(operation, onAttempt?) → T
 ```
 
@@ -1562,7 +1565,7 @@ TaroDomain.builder()
   .saga(TransferSaga)                              // must declare steps and stepOf (§13.1), or build() fails
   .events({ AccountOpened: { version: '1.0.0' } })
   .validation({ projectionMode: 'strict' })        // runtime validation
-  .skipValidation()                                 // or disableValidation()
+  .skipValidation()                                 // build() runs no FrameworkValidator (§29.1); disableValidation() is the same call
   .build() → Promise<Framework>
 ```
 

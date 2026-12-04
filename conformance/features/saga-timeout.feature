@@ -68,6 +68,14 @@ Feature: Saga timeout
     And that save dispatches nothing
     And only then is the compensation stack popped
 
+  @timeout.empty-stack-claimed
+  Scenario: A RUNNING saga with an empty stack is claimed, then failed, on a timeout
+    Given a saga type with compensateWhenSagaTimeout
+    And a RUNNING saga S at version 2 whose compensation stack is empty
+    When the SagaTimeoutScheduler times S out
+    Then the handler first saves S COMPENSATING with expectedVersion 2 and failureReason "timeout", dispatching nothing
+    And then saves S FAILED at version 4, failureReason "timeout", with no command dispatched
+
   @timeout.claim-conflict-dropped
   Scenario: A saga that moved on before its claim is dropped
     Given a timed-out RUNNING saga that another run saves after the query

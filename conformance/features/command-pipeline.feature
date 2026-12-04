@@ -108,7 +108,7 @@ Feature: Command pipeline
 
   # --- Execution context (§5.5) ----------------------------------------------
 
-  @pipeline.context-cleared
+  @pipeline.context-restored
   Scenario Outline: The pipeline brings the enclosing ExecutionContext back after the handler, whether it returned or threw
     Given a command with correlationId C and causationId K, routed to the <pipeline>, whose handler <ends>
     And no ExecutionContext is set

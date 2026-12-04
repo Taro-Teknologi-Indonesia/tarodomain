@@ -87,10 +87,11 @@ Feature: Saga store
   # --- The saga record -------------------------------------------------------
 
   @saga-store.started-at-kept
-  Scenario Outline: startedAt is kept by every later write
-    Given a saga that loads with startedAt S after its first save
+  Scenario Outline: startedAt is kept by every later write, and updatedAt advances
+    Given a saga that loads with startedAt S and updatedAt U after its first save
     When later <write>
     Then the saga loads with startedAt S
+    And with an updatedAt later than U
 
     Examples:
       | write                                                    |
