@@ -332,27 +332,29 @@ Files: cases/cases.json, conformance/features/*.feature (new: validation)
 [x] snapshot-store.type-in-key, validation.all-issues-one-error (new validation.feature). The strong race extends pipeline.mark-race-is-duplicate into an outline over both pipelines instead of a new case. python3 cases/check.py passes (138 cases), and npm run check parses every feature
 Step S6.3 · Cases: §1–§10
 Files: cases/cases.json, conformance/features/*.feature (new: value-object, aggregate-id, aggregate)
-[ ] Envelope defaults, names and versions, freezing, serialization and rehydrate, command names and SerializedCommand; ExecutionContext ID validation; the upper-case eventId and late-step name inputs of the ID vectors
-[ ] Value objects (frozen, equality, INCOMPARABLE_VALUE, validate errors, with) and AggregateId (factories, lower case)
-[ ] AggregateRoot: version and uncommitted events, loadFromHistory, a throwing handler changes nothing, unknown events, the snapshot round trip
-[ ] Event store: stream ID convention, maxCount, reading from the start, stream queries, deleteStream, upcaster chain, registry knows
-[ ] Repository: loadOrNull, load from a snapshot, not found, save with no changes, snapshotEvery, StateRepository.save; command bus: unregistered command, dispatchAll, canDispatch
-[ ] Snapshot store list and deleteAll, the second save wins; saga store loadByCorrelationId, completedAt and failureReason, delete and count, startedAt kept across save, complete and fail (P8 and P14 depend on it)
-[ ] InMemoryEventBus fail-fast, subscribe by name, publishAllWithResults; the Cloudflare queue bus chunks at 100
+[x] Envelope defaults, names and versions, freezing, serialization and rehydrate, command names and SerializedCommand; ExecutionContext ID validation; the upper-case eventId and late-step name inputs of the ID vectors
+[x] Value objects (frozen, equality, INCOMPARABLE_VALUE, validate errors, with) and AggregateId (factories, lower case)
+[x] AggregateRoot: version and uncommitted events, loadFromHistory, a throwing handler changes nothing, unknown events, the snapshot round trip
+[x] Event store: stream ID convention, maxCount, reading from the start, stream queries, deleteStream, upcaster chain, registry knows
+[x] Repository: loadOrNull, load from a snapshot, not found, save with no changes, snapshotEvery, StateRepository.save; command bus: unregistered command, dispatchAll, canDispatch
+[x] Snapshot store list and deleteAll, the second save wins; saga store loadByCorrelationId, completedAt and failureReason, delete and count, startedAt kept across save, complete and fail (P8 and P14 depend on it)
+[x] InMemoryEventBus fail-fast, subscribe by name, publishAllWithResults; the Cloudflare queue bus chunks at 100
 Step S6.4 · Cases: §11–§18
 Files: cases/cases.json, conformance/features/*.feature (new: projection)
-[ ] Pipelines: eventual handlers outside the unit of work, per-command consistency override, a strong saga-save conflict reruns the outer command, a nested eventual command joins, a lost enqueue caught up, context cleared, retries exhausted rethrow, computeDelay cap and jitter, UnitOfWork.execute
-[ ] Projections: handle marks once and skips repeats, unknown events marked, shard instances; processed_events deleteOld, count by handler, another instance is another mark
-[ ] Sagas: handler priority (saga.unhandled-event-ignored is done in S6.2), dispatch failure saves nothing, early-event boundaries (n = c + 1, n ≤ c, no step), conflict retries exhausted, a pop-save conflict in timeout compensation not retried
-[ ] Idempotency: expired command runs again, getProcessedAt, count, list; state repository publishes events
-[ ] Catch-up: SubscriptionManager (ensure, reset, isCaughtUp false, areAllCaughtUp, lag report), hasMore, backpressure budgets, a stream subscription read with loadStreamAfterEvent
+[x] Pipelines: eventual handlers outside the unit of work, per-command consistency override, a strong saga-save conflict reruns the outer command, a nested eventual command joins, a lost enqueue caught up, context cleared, retries exhausted rethrow, computeDelay cap and jitter, UnitOfWork.execute
+[x] Projections: handle marks once and skips repeats, unknown events marked, shard instances; processed_events deleteOld, count by handler, another instance is another mark
+[x] Sagas: handler priority (saga.unhandled-event-ignored is done in S6.2), dispatch failure saves nothing, early-event boundaries (n = c + 1, n ≤ c, no step), conflict retries exhausted, a pop-save conflict in timeout compensation not retried
+[x] Idempotency: expired command runs again, getProcessedAt, count, list; state repository publishes events
+[x] Catch-up: SubscriptionManager (ensure, reset, isCaughtUp false, areAllCaughtUp, lag report), hasMore, backpressure budgets, a stream subscription read with loadStreamAfterEvent
 Step S6.5 · Cases: §19–§29
 Files: cases/cases.json, conformance/features/*.feature (new: rebuild, di, builder, container, trace, validation)
-[ ] Timeouts: loadTimedOut maxCount, no handler keeps the stack, the give-up dead letter's fields
-[ ] Rebuild flow and options; dead letters count, deleteOld, 30-day retention, a replayed marked event is a repeat; RetryPolicy defaults
-[ ] Errors: every code in its category, the 4xx-only context, log level
-[ ] DI: missing dependency, lifetimes, cycles. Builder: consistency and snapshotEvery overrides. Validation: startup errors, DispatchGuard
-[ ] Leases: renew held, a worker runs a job only under its lease, overlapping CronDispatcher runs; wake-up bus sends nothing on rollback
-[ ] HTTP and containers: x-request-id sets correlationId and must be a UUID, a fresh UUIDv7 command ID, health's role, role selection, migrate exit codes, PORT default, worker serves only /health
-[ ] current_step '' loads as null; the causation tree
-[ ] python3 cases/check.py passes, every case with a scenario; a second audit finds no rule without a case
+[x] Timeouts: loadTimedOut maxCount, no handler keeps the stack, the give-up dead letter's fields
+[x] Rebuild flow and options; dead letters count, deleteOld, 30-day retention, a replayed marked event is a repeat; RetryPolicy defaults
+[x] Errors: every code in its category, the 4xx-only context, log level
+[x] DI: missing dependency, lifetimes, cycles. Builder: consistency and snapshotEvery overrides. Validation: startup errors, DispatchGuard
+[x] Leases: renew held, a worker runs a job only under its lease, overlapping CronDispatcher runs; wake-up bus sends nothing on rollback
+[x] HTTP and containers: x-request-id sets correlationId and must be a UUID, a fresh UUIDv7 command ID, health's role, role selection, migrate exit codes, PORT default, worker serves only /health
+[x] current_step '' loads as null; the causation tree
+[x] python3 cases/check.py passes: 236 cases, each with a scenario (S6.3 47 new and 5 extended, S6.4 26 new, S6.5 25 new and 4 extended), and npm run check parses every feature. Written by three agents in parallel worktrees, each owning its own feature files, then merged
+[ ] Spec gaps the case writers found, left out or narrowed rather than guessed, to be decided as in S6.1: dead-letter retention (what runs the cleanup), CorrelationTrace (its types, and events.command_causation_id), rebuild's continueOnError, ExecutionContext after a failed dispatch, ensureAllSubscriptions' return, dispatchAll without continueOnError and BatchDispatchResult, a duplicate subscribe, whether raise rethrows, knows with an upcast version, which of TARODOMAIN_ROLE and the argument wins, the worker's answer off /health, maxPassesPerSubscription's default, hasMore at exactly batchSize, who enqueues a nested eventual command's events, the per-issue codes and warnings of §29.1–§29.2
+[ ] A second audit finds no rule without a case

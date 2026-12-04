@@ -69,7 +69,7 @@ Feature: Saga store
   @saga-store.started-at-kept
   Scenario Outline: startedAt is kept by every later write
     Given a saga that loads with startedAt S after its first save
-    When, later, <write>
+    When later <write>
     Then the saga loads with startedAt S
 
     Examples:
