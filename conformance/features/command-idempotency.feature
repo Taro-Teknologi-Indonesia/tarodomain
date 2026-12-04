@@ -28,3 +28,26 @@ Feature: Command idempotency
     When deleteOld is called with that time
     Then it returns 2
     And only the mark processed after it remains
+
+  @command-idempotency.queries
+  Scenario: getProcessedAt, count and list read the marks
+    Given commands C1 and C2 marked by handler "OpenAccountHandler", C1 at 2026-12-04T09:30:00.000Z
+    And command C3 marked by handler "DepositHandler"
+    When the marks are read
+    Then getProcessedAt(C1) returns 2026-12-04T09:30:00.000Z
+    And getProcessedAt of a command ID that has no mark returns null
+    And count() returns 3 and count("OpenAccountHandler") returns 2
+    And list("OpenAccountHandler") returns the marks of C1 and C2 only
+
+  @command-idempotency.ttl-expired-runs-again
+  Scenario Outline: A mark past its retention is removed, and its command or event runs again
+    Given <table>, whose retention is <days> days
+    And one mark made <older> days ago and one made <younger> days ago
+    When the retention cleanup runs
+    Then the mark made <older> days ago is removed and the one made <younger> days ago is kept
+    And <again>
+
+    Examples:
+      | table              | days | older | younger | again                                                                                                     |
+      | processed_commands | 7    | 8     | 6       | the removed mark's command ID, dispatched again, runs its handler again; the kept one's answers duplicate |
+      | processed_events   | 30   | 31    | 29      | the removed mark's event, given to its handler again, is handled again; the kept one's is skipped         |

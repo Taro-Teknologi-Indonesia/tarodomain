@@ -4,6 +4,8 @@ Feature: Catch-up subscription
   reads the events after the cursor by position and hands each to its
   handler, stopping on a retryable error and skipping a non-retryable one
   (§18.3). An early saga event past its window does not hold it up (§13.3).
+  The BackpressureController bounds a run (§18.4), and two runs that
+  overlap stay correct through processed_events (§24.4.2).
 
   Each scenario is one case of cases/cases.json, named by its tag; a port's
   test names the case ID. The runner skips them: none is tagged strong
@@ -22,11 +24,47 @@ Feature: Catch-up subscription
       | an event's ID | the events with a higher position than that event's |
       | null          | the events from the first position                  |
 
+  @catch-up.has-more
+  Scenario: hasMore says whether events remain after a batch
+    Given batchSize is 10
+    And a subscription with 25 events after its cursor
+    When catchUp is called for the subscription until it returns hasMore false
+    Then the first and the second call each handle 10 events and return hasMore true
+    And the third call handles the last 5 events and returns hasMore false
+
+  @catch-up.stream-subscription
+  Scenario Outline: A subscription with a streamId reads that stream with loadStreamAfterEvent
+    Given a subscription whose streamId is <streamId> and whose lastSeen is an event of that stream
+    And events of that stream and of other streams appended after it
+    When the CronDispatcher runs
+    Then it reads them with loadStreamAfterEvent(<streamId>, lastSeen, batchSize)
+    And it hands the handler only the events of <which> after lastSeen, in position order
+
+    Examples:
+      | streamId              | which                          |
+      | "BankAccount-acc-001" | the stream BankAccount-acc-001 |
+      | "BankAccount"         | the category BankAccount       |
+
   @catch-up.advance-forward-only
   Scenario: advance never moves a cursor back
     Given a subscription whose lastSeen is an event at a later position
     When advance is called with an event at an earlier position
     Then the cursor stays at the later event
+
+  @catch-up.subscription-manager
+  Scenario: The SubscriptionManager creates, checks and resets cursors
+    Given subscriptions "orders" and "billing" registered with the SubscriptionManager
+    And only "orders" has a cursor in the subscriptions table, with 2 events after it
+    When ensureAllSubscriptions is called
+    Then a cursor for "billing" is created, with lastSeen null
+    And the cursor of "orders" is unchanged
+    And isCaughtUp("orders") is false, since events remain after its cursor
+    And areAllCaughtUp is false
+    And getLagReport has an entry for "orders" and one for "billing"
+    When both cursors are advanced to the last event
+    Then isCaughtUp is true for each, and areAllCaughtUp is true
+    When reset("orders") is called
+    Then the cursor of "orders" is deleted and created again, with lastSeen null
 
   @catch-up.retryable-stops
   Scenario: A retryable error stops the subscription's pass at the event
@@ -68,3 +106,27 @@ Feature: Catch-up subscription
     Then the saga handler dead-letters the event with code SAGA_EVENT_EARLY and returns
     And the cursor moves past the event
     And the pass goes on with the next event
+
+  @catch-up.backpressure-budgets
+  Scenario Outline: The BackpressureController bounds a run
+    Given a BackpressureController around the CronDispatcher, with batchSize 10 and <setting>
+    And a subscription with 50 events after its cursor
+    When the controller runs
+    Then <outcome>
+
+    Examples:
+      | setting                                                   | outcome                                                                                     |
+      | no budgets given                                          | its maxDurationMs is 25000 and its maxEventsPerRun is 10000                                 |
+      | maxEventsPerRun 20 and maxPassesPerSubscription 5         | it handles 20 events and leaves the other 30 for the next run                               |
+      | maxPassesPerSubscription 2                                | it reads 2 batches of the subscription, 20 events, and leaves the other 30 for the next run |
+      | a maxDurationMs that has passed when the first batch ends | it reads no batch after the first and leaves the other 40 events for the next run           |
+      | maxPassesPerSubscription 5 and a throttle delay of 100 ms | it waits at least 100 ms between two batches                                                |
+
+  @catch-up.overlapping-runs
+  Scenario: Two overlapping CronDispatcher runs stay correct through processed_events
+    Given a subscription whose handler is a saga handler, with events after its cursor
+    And two CronDispatcher runs that overlap, as when a stalled run's lease has expired and another holds it
+    When both runs handle the same events of the subscription
+    Then each event is finished on its saga once: the saga's version rises by one per event
+    And a run that finds an event marked, whose mark the key rejects, or whose save conflicts and whose retry then finds the mark, treats the event as a repeat
+    And the cursor ends at the last event, never moved back
