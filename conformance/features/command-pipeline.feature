@@ -81,6 +81,15 @@ Feature: Command pipeline
       | the enqueue after the commit fails                   |
       | the run dies after the commit and before the enqueue |
 
+  @pipeline.eventual-enqueue-failure-logged
+  Scenario: A failed enqueue after the commit is logged, and the dispatch answers processed
+    Given a command routed to the EventualConsistencyPipeline, whose unit of work commits
+    And the enqueue of the held events after the commit fails
+    When the command is dispatched
+    Then the failed enqueue is logged, not thrown
+    And the CommandDispatchResult has status "processed" with the committed events
+    And the command's events and its processed_commands mark stay in the store
+
   # --- Choosing the pipeline (§11.3, §15.3) ----------------------------------
 
   @pipeline.per-command-override
@@ -100,12 +109,12 @@ Feature: Command pipeline
   # --- Execution context (§5.5) ----------------------------------------------
 
   @pipeline.context-cleared
-  Scenario Outline: The pipeline clears the ExecutionContext after the handler, whether it returned or threw
+  Scenario Outline: The pipeline brings the enclosing ExecutionContext back after the handler, whether it returned or threw
     Given a command with correlationId C and causationId K, routed to the <pipeline>, whose handler <ends>
     And no ExecutionContext is set
     When the command is dispatched
     Then its handler sees an ExecutionContext with correlationId C, causationId the command's id and commandCausationId K
-    And the ExecutionContext is cleared after the handler <ended>
+    And the enclosing context, none, is back after the handler <ended>
     And after dispatch ends no correlationId, causationId or commandCausationId is set
     When ExecutionContext.run is called with a context C2 while the context C1 is set, and its work throws
     Then the context C1 is set again after run
@@ -116,6 +125,30 @@ Feature: Command pipeline
       | EventualConsistencyPipeline | returns                      | returns |
       | StrongConsistencyPipeline   | throws a non-retryable error | throws  |
       | EventualConsistencyPipeline | throws a non-retryable error | throws  |
+
+  @pipeline.nested-context-restored
+  Scenario Outline: A nested command leaves the outer command's ExecutionContext intact
+    Given a strong command O with correlationId C and causationId K
+    And O's saga dispatches a nested command N from inside publishAll, routed to the <pipeline>, whose handler <ends>
+    When O is dispatched
+    Then N's handler sees an ExecutionContext with N's correlationId, causationId N's id and commandCausationId N's causationId
+    And right after N's dispatch <ended>, the code that dispatched N sees O's ExecutionContext again: correlationId C, causationId O's id and commandCausationId K
+    And it does not see N's context, nor an empty one
+
+    Examples:
+      | pipeline                    | ends                         | ended    |
+      | StrongConsistencyPipeline   | returns                      | returned |
+      | EventualConsistencyPipeline | returns                      | returned |
+      | StrongConsistencyPipeline   | throws a non-retryable error | threw    |
+      | EventualConsistencyPipeline | throws a non-retryable error | threw    |
+
+  @pipeline.context-async-local
+  Scenario: With async-local storage installed, concurrent requests never see each other's context
+    Given the Kernel's context storage is async-local storage, such as Node's AsyncLocalStorage
+    And two commands A and B with different correlationIds, whose handlers each wait before raising an event
+    When A and B are dispatched at the same time, so their handlers overlap
+    Then A's handler sees only A's ExecutionContext and B's handler only B's, before and after the wait
+    And A's events carry A's correlationId and B's events B's
 
   # --- Repeats (§14.1) -------------------------------------------------------
 
@@ -142,6 +175,24 @@ Feature: Command pipeline
     Then the handler does not run
     And the CommandDispatchResult has status "duplicate"
     And its commandId and events are the first run's, read with getResult(commandId)
+
+  @pipeline.strong-retry-finds-mark
+  Scenario: A strong command that conflicts finds, on its retry, the mark another run wrote
+    Given two strong runs of one command, with the same command ID, that both pass the idempotency check
+    And the first run commits its events and its processed_commands mark
+    And the second run's save throws OptimisticConcurrencyError at the stream's version
+    When the second run's withRetry runs the attempt again
+    Then the idempotency check in step 2.1 finds the first run's mark
+    And the handler does not run again and nothing is appended
+    And the second run answers status "duplicate" with the first run's commandId and events
+
+  @pipeline.already-processed-is-duplicate
+  Scenario: COMMAND_ALREADY_PROCESSED inside the pipeline becomes a duplicate result
+    Given a command whose processed_commands insert hits the key in the adapter, which throws an error with code COMMAND_ALREADY_PROCESSED
+    When the command is dispatched
+    Then the attempt's unit of work rolls back and the error is not retried
+    And the dispatch answers status "duplicate" with the result getResult(commandId) returns
+    And no error with code COMMAND_ALREADY_PROCESSED reaches the caller
 
   # --- Retry (§16.2) ---------------------------------------------------------
 
@@ -173,6 +224,33 @@ Feature: Command pipeline
     Then the command runs 4 times: the first attempt and 3 retries
     And after the last retry the OptimisticConcurrencyError goes up to the caller
     And none of the command's events and no processed_commands mark are stored
+
+  @pipeline.concurrency-checker
+  Scenario Outline: ConcurrencyChecker asserts versions and retries only OptimisticConcurrencyError
+    Given a ConcurrencyChecker with its defaults
+    When <call>
+    Then <outcome>
+
+    Examples:
+      | call                                                                                     | outcome                                                                  |
+      | assert(3, 3, "BankAccount-acc-001") is called                                            | it returns without an error                                              |
+      | assert(3, 4, "BankAccount-acc-001") is called                                            | it throws OptimisticConcurrencyError                                     |
+      | withRetry runs an operation that throws OptimisticConcurrencyError once, then returns 42 | it runs the operation twice and returns 42                               |
+      | withRetry runs an operation that throws a domain error                                   | it runs the operation once and rethrows the domain error without a retry |
+
+  @pipeline.concurrency-defaults
+  Scenario Outline: ConcurrencyChecker's defaults are maxRetries 3, initialMs 10, multiplier 2 and maxMs 1000
+    Given a ConcurrencyChecker created with no options
+    When computeDelay(<attempt>) is called
+    Then it returns between <low> and <high> milliseconds, that is <without jitter> ±10%
+    And its maxRetries is 3
+
+    Examples:
+      | attempt | without jitter | low | high |
+      | 0       | 10             | 9   | 11   |
+      | 1       | 20             | 18  | 22   |
+      | 2       | 40             | 36  | 44   |
+      | 7       | 1000, not 1280 | 900 | 1100 |
 
   @pipeline.compute-delay
   Scenario Outline: computeDelay backs off exponentially, up to maxMs, with ±10% jitter

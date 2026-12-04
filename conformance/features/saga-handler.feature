@@ -96,11 +96,11 @@ Feature: Saga event handler
     Then <outcome>
 
     Examples:
-      | saga                                                   | outcome                                                                                         |
-      | a RUNNING saga just started, whose currentStep is null | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked          |
-      | a RUNNING saga whose currentStep is "debit"            | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked          |
-      | a COMPENSATING saga                                    | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked          |
-      | no saga stored for X's saga ID                         | the handler skips X, as for any event that starts no saga: no saga is created and X is acked    |
+      | saga                                                   | outcome                                                                                      |
+      | a RUNNING saga just started, whose currentStep is null | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked      |
+      | a RUNNING saga whose currentStep is "debit"            | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked      |
+      | a COMPENSATING saga                                    | handle returns [], no command is dispatched, nothing is saved or marked, and X is acked      |
+      | no saga stored for X's saga ID                         | the handler skips X, as for any event that starts no saga: no saga is created and X is acked |
 
   @saga.handler-priority
   Scenario Outline: When an event matches handlers of two kinds, the higher kind runs
@@ -115,41 +115,81 @@ Feature: Saga event handler
       | compensateWhen | continueWhen   |
       | continueWhen   | startsWhen     |
 
+  @saga.start-or-continue
+  Scenario Outline: An event that both starts and continues a saga starts it when none is stored
+    Given a saga type whose steps are "reserve", "debit", "credit"
+    And <handlers>
+    And <stored>
+    When the saga handler handles X
+    Then <outcome>
+
+    Examples:
+      | handlers                                                                            | stored                                                           | outcome                                                                          |
+      | a startsWhen and a continueWhen handler for event X, which stepOf maps to "reserve" | no saga stored for X's saga ID                                   | only the startsWhen handler runs, and the saga is saved RUNNING at version 1     |
+      | a startsWhen and a continueWhen handler for event X, which stepOf maps to "reserve" | a RUNNING saga stored for X's saga ID, whose currentStep is null | only the continueWhen handler runs, and the saga stays RUNNING                   |
+      | only a startsWhen handler for event X                                               | a RUNNING saga stored for X's saga ID                            | it throws SagaAlreadyStartedError (SAGA_ALREADY_STARTED), and nothing is written |
+
+  @saga.ended-saga-acked
+  Scenario Outline: An event for an ended saga is acked and logged, never dead-lettered
+    Given <saga>
+    When the saga handler handles <event>
+    Then saga.handle throws SagaAlreadyCompletedError, and the handler doesn't let it out
+    And the handler logs the event at info level and returns
+    And nothing is written: no save and no processed_events mark
+    And the event is acked and no dead letter is written
+
+    Examples:
+      | saga             | event                                      |
+      | a COMPLETED saga | a continueWhen event                       |
+      | a COMPLETED saga | a completedWhen event                      |
+      | a COMPLETED saga | a compensateWhen event                     |
+      | a FAILED saga    | a compensateWhen event                     |
+      | a FAILED saga    | a startsWhen event                         |
+      | a FAILED saga    | an event no handler of its saga type takes |
+
   # --- Early events (§13.3) ---------------------------------------------------
 
   @saga.early-event-retryable
   Scenario: An event for a step after the next one is early
     Given a saga type whose steps are "reserve", "debit", "credit"
-    And a saga of that type whose currentStep is "reserve"
+    And a RUNNING saga of that type whose currentStep is "reserve"
     When an event that stepOf maps to "credit" is handled
     Then it throws SagaEventEarlyError with code SAGA_EVENT_EARLY, retryable
     And the error's context has the sagaType, the sagaId, eventStep "credit" and currentStep "reserve"
     And nothing is written and the event is not marked
 
   @saga.early-event-boundaries
-  Scenario Outline: Only an event more than one step ahead of currentStep is early
+  Scenario Outline: Only an event more than one step ahead of a RUNNING saga's currentStep is early
     Given a saga type whose steps are "reserve", "debit", "credit"
-    And a RUNNING saga of that type whose currentStep is <currentStep>
+    And a <status> saga of that type whose currentStep is <currentStep>
     When <event> is handled
     Then it is not early (<why>): no SagaEventEarlyError is thrown
-    And the event is handled as usual
+    And <handled>
 
     Examples:
-      | currentStep | event                                  | why       |
-      | null        | an event that stepOf maps to "reserve" | n = c + 1 |
-      | "reserve"   | an event that stepOf maps to "debit"   | n = c + 1 |
-      | "debit"     | an event that stepOf maps to "debit"   | n = c     |
-      | "debit"     | an event that stepOf maps to "reserve" | n < c     |
-      | null        | a SagaTimeout                          | no step   |
+      | status       | currentStep | event                                               | why                     | handled                             |
+      | RUNNING      | null        | an event that stepOf maps to "reserve"              | n = c + 1               | the event is handled as usual       |
+      | RUNNING      | "reserve"   | an event that stepOf maps to "debit"                | n = c + 1               | the event is handled as usual       |
+      | RUNNING      | "debit"     | an event that stepOf maps to "debit"                | n = c                   | the event is handled as usual       |
+      | RUNNING      | "debit"     | an event that stepOf maps to "reserve"              | n < c                   | the event is handled as usual       |
+      | RUNNING      | null        | a SagaTimeout                                       | no step                 | the event is handled as usual       |
+      | COMPENSATING | null        | a continueWhen event that stepOf maps to "credit"   | the saga is not RUNNING | it is a late step, held             |
+      | COMPENSATING | null        | a completedWhen event that stepOf maps to "credit"  | the saga is not RUNNING | it is a late step, held             |
+      | COMPENSATING | null        | a compensateWhen event that stepOf maps to "credit" | the saga is not RUNNING | the compensateWhen handler takes it |
+      | FAILED       | null        | a continueWhen event that stepOf maps to "credit"   | the saga is not RUNNING | it is a late step, undone           |
 
   @saga.early-event-window
-  Scenario: An early event past its earlyEventWindow is dead-lettered
-    Given a saga type with the default earlyEventWindow of 15 minutes
-    And an early event whose now - occurredAt has reached 15 minutes
+  Scenario Outline: An early event past its saga type's earlyEventWindow is dead-lettered
+    Given a saga type with <window>
+    And an early event whose now - occurredAt has reached <age>
     When the event is handled
-    Then it is dead-lettered with code SAGA_EVENT_EARLY
-    And nothing else is written, and the event is not marked
-    And the handler returns, so the event is acked
+    Then <outcome>
+
+    Examples:
+      | window                                                     | age        | outcome                                                                                                                                          |
+      | no earlyEventWindow declared, so the default of 15 minutes | 15 minutes | it is dead-lettered with code SAGA_EVENT_EARLY, nothing else is written, the event is not marked, and the handler returns, so the event is acked |
+      | an earlyEventWindow of 5 minutes                           | 5 minutes  | it is dead-lettered with code SAGA_EVENT_EARLY, nothing else is written, the event is not marked, and the handler returns, so the event is acked |
+      | an earlyEventWindow of 30 minutes                          | 15 minutes | it throws SagaEventEarlyError and is not dead-lettered; nothing is written and the event is not marked                                           |
 
   # --- Finishing an event (§13.3, §14.2) --------------------------------------
 
@@ -169,20 +209,31 @@ Feature: Saga event handler
     And nothing is saved
     And the event is acked as a repeat, without being handled again
 
+  @saga.strong-mark-rejected-reruns
+  Scenario: A rejected saga mark inside a strong command's unit of work reruns the attempt
+    Given a strong command whose publishAll runs a saga handler in the command's unit of work
+    And the key of processed_events rejects the event's mark when the handler finishes the event
+    When the command is dispatched
+    Then the saga handler throws OptimisticConcurrencyError, and does not ack the event as a repeat
+    And the outermost withRetry, which began the unit of work, rolls the whole attempt back
+    And it runs the attempt again from the idempotency check
+
   @saga.dispatch-failure-saves-nothing
   Scenario Outline: Outside a unit of work a failed dispatch saves nothing
-    Given a RUNNING saga stored at version 3, handled outside a unit of work
-    And a <handler> event whose commands' dispatch fails
+    Given <saga>, handled outside a unit of work
+    And a <handler> event whose <commands> dispatch fails
     When the saga handler handles the event
-    Then the saga is not saved and stays at version 3
+    Then <not saved>
     And the event is not marked
     And the error goes up, so the event is not acked
-    And the next delivery handles the event with the saga as it was before
+    And the next delivery handles the event with <as before>
 
     Examples:
-      | handler       |
-      | continueWhen  |
-      | completedWhen |
+      | saga                                                                           | handler        | commands                          | not saved                                                                | as before                           |
+      | a RUNNING saga stored at version 3                                             | continueWhen   | commands'                         | the saga is not saved and stays at version 3                             | the saga as it was before           |
+      | a RUNNING saga stored at version 3                                             | completedWhen  | commands'                         | the saga is not saved and stays at version 3                             | the saga as it was before           |
+      | no saga stored for the event's saga ID                                         | startsWhen     | commands'                         | no saga is saved, so none is stored                                      | no saga stored, and starts the saga |
+      | a RUNNING saga stored at version 3, whose compensations are "reserve", "debit" | compensateWhen | first entry's ("debit") commands' | the saga is not saved and stays at version 3, RUNNING, with both entries | the saga as it was before           |
 
   @saga.conflict-reloads
   Scenario: A save conflict outside a unit of work reloads the saga and handles the event again
@@ -213,6 +264,35 @@ Feature: Saga event handler
       | event                                                      | status    | field         |
       | a completedWhen event                                      | COMPLETED | completedAt   |
       | a compensateWhen event, whose last pop leaves the stack [] | FAILED    | failureReason |
+
+  @saga.current-step-after-save
+  Scenario Outline: currentStep moves only with a step's success on a RUNNING saga
+    Given a saga type whose steps are "reserve", "debit", "credit"
+    And <saga>
+    When <event> is handled
+    Then after it, the stored saga's currentStep is <currentStep>
+
+    Examples:
+      | saga                                               | event                                                         | currentStep                         |
+      | no saga stored for the event's saga ID             | the starting event                                            | null                                |
+      | a RUNNING saga whose currentStep is "reserve"      | a continueWhen event that stepOf maps to "debit"              | "debit"                             |
+      | a RUNNING saga whose currentStep is "debit"        | a completedWhen event that stepOf maps to "credit"            | "credit", and the saga is COMPLETED |
+      | a RUNNING saga whose currentStep is "reserve"      | a compensateWhen event that stepOf maps to "debit"            | "reserve", as it was                |
+      | a COMPENSATING saga whose currentStep is "reserve" | a continueWhen event that stepOf maps to "debit", a late step | "reserve", as it was                |
+      | a FAILED saga whose currentStep is "reserve"       | a continueWhen event that stepOf maps to "debit", a late step | "reserve", as it was                |
+
+  @saga.failure-reason
+  Scenario Outline: failureReason is set by the save that makes the saga COMPENSATING and kept on FAILED
+    Given a RUNNING saga whose compensations are <stack>
+    When <event> is handled
+    Then <first save>
+    And the saga ends FAILED with failureReason <reason>
+
+    Examples:
+      | stack              | event                                                         | first save                                                                                   | reason        |
+      | "reserve", "debit" | a compensateWhen event whose eventName is "DebitFailed"       | the save that makes the saga COMPENSATING, with ["reserve"], has failureReason "DebitFailed" | "DebitFailed" |
+      | "reserve", "debit" | a SagaTimeout, its saga type having compensateWhenSagaTimeout | the claim that saves the saga COMPENSATING has failureReason "timeout"                       | "timeout"     |
+      | empty              | a compensateWhen event whose eventName is "DebitFailed"       | the saga goes straight to FAILED, never saved COMPENSATING                                   | "DebitFailed" |
 
   # --- Compensation (§13.3, §13.5) --------------------------------------------
 
