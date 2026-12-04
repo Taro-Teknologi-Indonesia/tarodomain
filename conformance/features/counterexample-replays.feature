@@ -172,7 +172,7 @@ Feature: Counterexample replays
 
     Examples:
       | has handler | what the scheduler meets                                                                                      |
-      | has         | the SagaTimeout's handling throws SagaAlreadyCompletedError, and giving up reloads "S" and leaves it as it is |
+      | has         | the saga handler finds "S" ended and returns without writing, and the scheduler neither gives up nor fails "S"  |
       | has no      | sagaStore.fail("S", "timeout", 3) conflicts, and the scheduler drops "S"                                      |
 
   # --- P12 · A saga is compensated and completes -----------------------------

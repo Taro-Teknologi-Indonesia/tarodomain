@@ -47,7 +47,15 @@ Feature: Command idempotency
     And getProcessedAt of a command ID that has no mark returns null
     And getResult of a command ID that has no mark returns null
     And count() returns 3 and count("OpenAccountHandler") returns 2
-    And list("OpenAccountHandler") returns the marks of C1 and C2 only
+    And list("OpenAccountHandler") returns the marks of C1 and C2 only, oldest processed_at first
+
+  @command-idempotency.list-paging
+  Scenario: list pages through a handler's marks, oldest first
+    Given 120 commands marked by handler "DepositHandler", at increasing processed_at
+    When list("DepositHandler") is called with no options
+    Then it returns the 100 oldest marks, oldest first
+    And with { maxCount: 10, offset: 100 } it returns the 101st to 110th
+    And two marks with the same processed_at come in command_id order
 
   @command-idempotency.ttl-expired-runs-again
   Scenario Outline: A mark past its retention is removed, and its command or event runs again

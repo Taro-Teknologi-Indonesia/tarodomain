@@ -491,7 +491,7 @@
         "§3.2"
       ],
       "problems": [],
-      "summary": "loadStream, loadAll and loadStreamAfterEvent return at most maxCount events: the first ones the read would return, after the version or event given."
+      "summary": "loadStream, loadAll, loadStreamAfterEvent, loadAllAfterPosition and loadStreamAfterPosition return at most maxCount events: the first ones the read would return, after the version, event or position given."
     },
     {
       "id": "event-store.load-by-correlation-id",
@@ -574,7 +574,7 @@
       "problems": [
         "P4"
       ],
-      "summary": "Two Sequencer runs that overlap (a lease expired) still give each event one position, in commit order, through the counter row's lock.",
+      "summary": "Two Sequencer runs that overlap (a lease expired) still give each event one position, none below a position already given, and commit one after the other, through the counter row's lock.",
       "only": [
         "sequencer"
       ]
@@ -671,7 +671,7 @@
         "§6.1"
       ],
       "problems": [],
-      "summary": "Repository.exists returns true for an aggregate with events and false for an ID with no snapshot and no events, without throwing."
+      "summary": "Repository.exists returns true for an aggregate with events, true for one with a snapshot and no events, and false for an ID with neither, without throwing."
     },
     {
       "id": "repository.save-without-changes",
@@ -898,6 +898,16 @@
       "summary": "loadTimedOut(threshold, { maxCount }) returns at most maxCount sagas, oldest updated_at first."
     },
     {
+      "id": "saga-store.query-paging",
+      "kind": "contract",
+      "sections": [
+        "§8.1",
+        "§9.1"
+      ],
+      "problems": [],
+      "summary": "loadByStatus pages with maxCount (default 100) and offset; loadTimedOut reads at most 100 by default, has no offset, and starts from the oldest on every call."
+    },
+    {
       "id": "saga-store.load-by-status-ordered",
       "kind": "contract",
       "sections": [
@@ -1090,6 +1100,16 @@
       ],
       "problems": [],
       "summary": "getProcessedAt(commandId) returns when the command was marked, and null for an unmarked ID; getResult returns null for an unmarked ID; count() counts every mark and count(handlerName) one handler's; list(handlerName) returns that handler's marks only."
+    },
+    {
+      "id": "command-idempotency.list-paging",
+      "kind": "contract",
+      "sections": [
+        "§8.1",
+        "§14.1"
+      ],
+      "problems": [],
+      "summary": "list returns a handler's marks oldest first (processed_at, then command_id), at most maxCount (default 100), skipping offset."
     },
     {
       "id": "command-idempotency.ttl-expired-runs-again",
@@ -1745,7 +1765,7 @@
         "§13.1"
       ],
       "problems": [],
-      "summary": "An event the saga type has no handler for is ignored by a stored saga, RUNNING or COMPENSATING, even one just started whose currentStep is null: handle returns [], no command is dispatched, nothing is saved or marked, and the event is acked. With no saga stored it is skipped, as §13.3 step 4 says."
+      "summary": "An event the saga type has no handler for is ignored by a stored saga, RUNNING or COMPENSATING, even one just started whose currentStep is null: handle returns [], no command is dispatched, nothing is saved or marked, and the event is acked; a second delivery is ignored the same way. With no saga stored it is skipped, as §13.3 step 4 says."
     },
     {
       "id": "saga.handler-priority",
@@ -2250,7 +2270,7 @@
       "problems": [
         "P20"
       ],
-      "summary": "A COMPENSATING saga whose now - updatedAt has reached its compensationWindow is failed with reason compensation-stuck without calling the handler, and a SAGA_COMPENSATION_STUCK dead letter naming the steps still on the stack is written in the same unit of work; compensations keeps them."
+      "summary": "A COMPENSATING saga whose now - updatedAt has reached its compensationWindow is failed with reason compensation-stuck, replacing the reason set when compensation began, without calling the handler, and a SAGA_COMPENSATION_STUCK dead letter naming the steps still on the stack is written in the same unit of work; compensations keeps them."
     },
     {
       "id": "timeout.gives-up-on-fatal-error",
@@ -2536,7 +2556,7 @@
         "§21.2"
       ],
       "problems": [],
-      "summary": "A message whose body doesn't deserialize goes to the DeadLetterWriter with handlerName $consumer, the body's event_id (a fresh UUIDv7 when it has no valid one), its event_type ('' when none) and the raw body as payload; UNKNOWN_EVENT_TYPE and EVENT_VERSION_MISMATCH are non-retryable, so the message is dead-lettered and acked at once."
+      "summary": "A message whose body doesn't deserialize goes to the DeadLetterWriter with handlerName $consumer, the body's event_id (a fresh UUIDv7 when it has no valid one), its event_type ('' when none) and the raw body as payload. UNKNOWN_EVENT_TYPE (also for a missing event_type) and EVENT_VERSION_MISMATCH are non-retryable, so the message is dead-lettered and acked at once; a body that is not a JSON object is SERIALIZATION_ERROR, retryable, dead-lettered at maxDeliveries."
     },
     {
       "id": "wake-up-bus.one-message-per-correlation",
@@ -2645,7 +2665,7 @@
         "§26.1"
       ],
       "problems": [],
-      "summary": "Commands are POSTed to /commands/{commandName}: 200 for processed and duplicate; a name with no registered command 404 COMMAND_HANDLER_NOT_REGISTERED; a body that isn't a JSON object 400 COMMAND_VALIDATION; any other path or method 404."
+      "summary": "Commands are POSTed to /commands/{commandName}: 200 for processed and duplicate; a name with no registered command 404 COMMAND_HANDLER_NOT_REGISTERED with context { commandName }; a body that isn't a JSON object 400 COMMAND_VALIDATION; any other path or method 404 with an empty body."
     },
     {
       "id": "http.migrate",
@@ -2655,7 +2675,7 @@
         "§27.4"
       ],
       "problems": [],
-      "summary": "POST /migrate runs provider.initialize() and answers 200 { status: ok, revision } only when the framework was built with a migrate token and the request carries authorization: Bearer <token>; without a configured token, or with a wrong or missing header, it answers 404 and runs nothing."
+      "summary": "POST /migrate runs provider.initialize() and answers 200 { status: ok, revision } only when the framework was built with a migrate token and the request carries authorization: Bearer <token>; without a configured token, or with a wrong or missing header, it answers 404 and runs nothing; a failing initialize() answers its error's toHttpResponse()."
     },
     {
       "id": "http.cloudflare-scheduled",
@@ -3080,7 +3100,7 @@
       "bug_configs": [
         "Timeout_bug_fail"
       ],
-      "summary": "A saga completes between the timeout query and its handling; it stays COMPLETED."
+      "summary": "A saga completes between the timeout query and its handling; it stays COMPLETED: the saga handler finds it ended and returns, or the versioned fail conflicts and the scheduler drops it."
     },
     {
       "id": "replay.p12-late-event-during-claim",

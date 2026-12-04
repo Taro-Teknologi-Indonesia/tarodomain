@@ -52,13 +52,13 @@ Feature: HTTP endpoints
       | request                                                                                     | answer                                             |
       | POST /commands/OpenAccount with a JSON object of its business fields and a new x-command-id | 200 with status "processed"                        |
       | POST /commands/OpenAccount with a JSON object and an x-command-id already processed         | 200 with status "duplicate"                        |
-      | POST /commands/CloseUniverse with a JSON object                                             | 404 with error code COMMAND_HANDLER_NOT_REGISTERED |
+      | POST /commands/CloseUniverse with a JSON object                                             | 404 with error code COMMAND_HANDLER_NOT_REGISTERED and context { "commandName": "CloseUniverse" } |
       | POST /commands/OpenAccount with the body [1, 2]                                             | 400 with error code COMMAND_VALIDATION             |
       | POST /commands/OpenAccount with the body "open"                                             | 400 with error code COMMAND_VALIDATION             |
       | POST /commands/OpenAccount with a body that isn't JSON                                      | 400 with error code COMMAND_VALIDATION             |
-      | GET /commands/OpenAccount                                                                   | 404, and no command is dispatched                  |
-      | POST /orders with a JSON object                                                             | 404, and no command is dispatched                  |
-      | POST /commands with a JSON object                                                           | 404, and no command is dispatched                  |
+      | GET /commands/OpenAccount                                                                   | 404 with an empty body, and no command is dispatched |
+      | POST /orders with a JSON object                                                             | 404 with an empty body, and no command is dispatched |
+      | POST /commands with a JSON object                                                           | 404 with an empty body, and no command is dispatched |
 
   # --- Correlation -----------------------------------------------------------
 
@@ -112,6 +112,7 @@ Feature: HTTP endpoints
       | with the migrate token "s3cret" | without an authorization header    | 404, as for an unknown path                | provider.initialize() is not run             |
       | with the migrate token "s3cret" | with authorization "Bearer wrong"  | 404, as for an unknown path                | provider.initialize() is not run             |
       | without a migrate token         | with authorization "Bearer s3cret" | 404, as for an unknown path                | provider.initialize() is not run             |
+      | with the migrate token "s3cret", and a database whose tables differ from the model | with authorization "Bearer s3cret" | the SCHEMA_MISMATCH error's toHttpResponse(): 500, code SCHEMA_MISMATCH | no revision is applied |
 
   @http.cloudflare-scheduled
   Scenario: The Cloudflare scheduled handler runs catch-up, the saga timeouts and the cleanup job

@@ -94,6 +94,8 @@ Feature: Saga event handler
     And <saga>
     When the saga handler handles X
     Then <outcome>
+    When X is delivered again
+    Then it is handled the same way, and still nothing is written
 
     Examples:
       | saga                                                   | outcome                                                                                      |

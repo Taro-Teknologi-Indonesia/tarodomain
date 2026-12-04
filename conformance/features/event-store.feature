@@ -153,6 +153,8 @@ Feature: Event store
       | loadStream for the stream from version 1      | E2 and E3 |
       | loadAll from E1                               | E2 and E3 |
       | loadStreamAfterEvent for the stream, after E1 | E2 and E3 |
+      | loadAllAfterPosition from E1's position       | E2 and E3 |
+      | loadStreamAfterPosition for the stream, from E1's position | E2 and E3 |
 
   # --- Other reads (§3.2, §28.3) ---------------------------------------------
 

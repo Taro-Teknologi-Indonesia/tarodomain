@@ -647,7 +647,7 @@ SagaRecord: SagaSaveInput + { version, startedAt, updatedAt, completedAt? }   //
 
 `currentStep` is the last step whose outcome the saga saved (§13.1), so a handler loading the saga can tell an early event from one it can handle (§13.3, P9). The save that finishes an event sets it to `stepOf(event)` when a `continueWhen` or `completedWhen` handler handled that event on a `RUNNING` saga. The starting event, a `compensateWhen` event and a late step (§13.2) leave it as it was.
 
-`failureReason` is set when compensation begins, by the save that makes the saga `COMPENSATING`: the `eventName` of the `compensateWhen` event, or `timeout` for a `SagaTimeout`. The saga keeps it when it becomes `FAILED`. A saga whose stack is empty goes straight to `FAILED` with that reason: after a `compensateWhen` event, in the one save that finishes it; after a `SagaTimeout` on a `RUNNING` saga, in the save after the claim, since the claim (§19.1, P12) is always saved first, and a saga failed without compensating has the reason `fail` was given (§19.1).
+`failureReason` is set when compensation begins, by the save that makes the saga `COMPENSATING`: the `eventName` of the `compensateWhen` event, or `timeout` for a `SagaTimeout`. The saga keeps it when compensation makes it `FAILED`. `fail` always writes the reason it is given, replacing one set when compensation began: a saga given up on (§19.1) has `compensation-stuck`. A saga whose stack is empty goes straight to `FAILED` with that reason: after a `compensateWhen` event, in the one save that finishes it; after a `SagaTimeout` on a `RUNNING` saga, in the save after the claim, since the claim (§19.1, P12) is always saved first, and a saga failed without compensating has the reason `fail` was given (§19.1).
 
 `compensations` is the compensation stack (§13.5, P7): a JSON array of step names, oldest first, in its own column, `sagas.compensations`, not inside `state`. The framework owns it and user state never holds it. An empty stack is `[]`.
 
@@ -1183,7 +1183,7 @@ class SubscriptionManager:
   ensureAllSubscriptions() → string[]      // create the missing ones in the DB (lastSeen null); returns the names it created, [] when none
   get(name) → Subscription | null
   list() → Subscription[]
-  advance(name, lastSeenEventId) → void   // idempotent (only forward, by position)
+  advance(name, lastSeenEventId) → void   // as ackSubscription: writes lastSeen and lastPosition; idempotent (only forward, by position)
   delete(name) → void
   isCaughtUp(name) → boolean               // the read catch-up would make next, with maxCount 1, returns no event
   areAllCaughtUp() → boolean
@@ -1223,7 +1223,7 @@ Wraps `CronDispatcher` with:
 BackpressureReport: { eventsProcessed, durationMs, eventsPerSecond, stoppedBy, subscriptions: { name, eventsProcessed, passes, hasMore }[] }
 ```
 
-`eventsPerSecond` is `eventsProcessed / (durationMs / 1000)`, and 0 when `durationMs` is 0. `stoppedBy` is `caught-up` when every subscription's last pass had `hasMore` false, `time` or `events` when that budget ended the run, and `passes` when the run ended with a subscription still at `hasMore` after `maxPassesPerSubscription` passes.
+`eventsPerSecond` is `eventsProcessed / (durationMs / 1000)`, and 0 when `durationMs` is 0. `stoppedBy` is `caught-up` when every subscription's last pass had `hasMore` false, `time` or `events` when that budget ended the run, and `passes` when the run ended with a subscription still at `hasMore` after `maxPassesPerSubscription` passes. When more than one holds at the end of the same pass, the first of `time`, `events`, `passes` is reported.
 
 ---
 
@@ -1511,7 +1511,7 @@ PostgreSQL runs transactions side by side, and a sequence value is taken at inse
 2. The Sequencer, in one transaction, takes the `event-position` row of the `counters` table with `SELECT ... FOR UPDATE`, reads the committed events with `position IS NULL` in the order they were inserted, gives them the next positions from that counter, stores the new counter value, and commits.
 3. The counter row's lock is held until the commit, so Sequencer transactions commit one at a time, in the order of the positions they give. A Sequencer only sees committed events, so every position is given after its event committed, and no reader sees position `p + 1` before `p`.
 
-One Sequencer runs at a time, under a lease. The lease saves work; correctness comes from the counter row's lock, so two Sequencers that overlap after a lease expires still give positions in commit order.
+One Sequencer runs at a time, under a lease. The lease saves work; correctness comes from the counter row's lock, so two Sequencers that overlap after a lease expires still give each event one position, none below a position already given, and commit one after the other.
 
 #### 24.4.2 Leases
 
@@ -1605,8 +1605,8 @@ class CloudflareWorker:
 
 **HTTP rules**, for every entry point that takes commands (also §26.4):
 
-- **Request:** `POST /commands/{commandName}`, the body a JSON object of the command's business fields (`Content-Type: application/json`). `commandName` is the command's name (§2.2). A name with no registered command is answered `404` with `COMMAND_HANDLER_NOT_REGISTERED`, and a body that isn't a JSON object `400` with `COMMAND_VALIDATION`. Any other path or method is `404`.
-- **Status:** `200` for `processed` and `duplicate` alike. An error is its `toHttpResponse()` (§22.3), with its category's status.
+- **Request:** `POST /commands/{commandName}`, the body a JSON object of the command's business fields (`Content-Type: application/json`). `commandName` is the command's name (§2.2). A name with no registered command is answered `404` with `COMMAND_HANDLER_NOT_REGISTERED`, and a body that isn't a JSON object `400` with `COMMAND_VALIDATION`. These two statuses are set by this rule, not by the code's category, and, being 4xx, the body includes `context` (§22.3): `{ commandName }` for the first. Any other path or method is `404`, with an empty body.
+- **Status:** `200` for `processed` and `duplicate` alike. Any other error is its `toHttpResponse()` (§22.3), with its category's status.
 
 - **Correlation:** the `x-request-id` header sets the command's `correlationId` (§28.2); it must be a UUID (`INVALID_COMMAND_CORRELATION_ID`). Without it the command gets a fresh one, a new trace root (§2.1).
 - **Command ID:** the `x-command-id` header sets the command's `id`; it must be a UUID (`INVALID_COMMAND_ID`). Without it the command gets a fresh UUIDv7, and a client that resends the request sends a new command. A client that may retry sends the header, with the same value on every try.
@@ -1671,7 +1671,7 @@ Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_s
 | 11 | `schema_revision` | Which revisions a database is at (revision 3, §27.4) | `revision`, `applied_at` | `revision` | |
 | 12 | `schema_migrations` | Which of its migrations the adapter's tool has applied | the migration tool's | the migration tool's | |
 
-- **`events`** holds the stream mapping too: `(stream_id, stream_version)` is unique, which is how a stale writer is caught (§7.3). There is no `stream_events` table. `position` is the event's place in commit order (§3.1, P4); §27.3 says how it is given.
+- **`events`** holds the stream mapping too: `(stream_id, stream_version)` is unique, which is how a stale writer is caught (§7.3). There is no `stream_events` table. `position` is the event's place in the order reads see events (§3.1, P4): given after its commit, above every position before it. §27.3 says how it is given.
 - **`counters`** has one row, `event-position`, the Sequencer's counter; revision 2 adds it. A store under the at-insert model has no Sequencer and no `counters` table.
 - **`locks.expires_at`** is epoch milliseconds, not a timestamp.
 - **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before revision 2 gets version 1 and an empty stack. `current_step` is not nullable, so `''` stores a `currentStep` of null (§9.2), as `''` stores no `handler_instance`.
@@ -1829,7 +1829,7 @@ Pure TypeScript types (no runtime):
 | **Lease** | A time-limited claim, in `tarodomain_locks`, that one replica runs a background job. Saves work; correctness never depends on it (§24.4.2). |
 | **Optimistic Concurrency** | Check version before update. If mismatch, throw and retry. |
 | **Kind** | A column's type in §27, the same for every database: an adapter maps each kind to a type of its database (§27.2). |
-| **Position** | An event's place in commit order. Catch-up reads by position, never by event ID (§3.1). |
+| **Position** | An event's place in read order, given after its append commits and above every position given before (§3.1). Catch-up reads by position, never by event ID. |
 | **Position model** | How a store gives positions: at-insert, with one writer, or sequenced, by a Sequencer (§27.3). |
 | **Process Manager** | Long-running coordinator (saga). Reacts to events, dispatches commands. |
 | **Projection** | Read model builder. Consumes events, updates query-optimized tables. |

@@ -144,6 +144,17 @@ Feature: Saga store
     When sagaStore.loadTimedOut is called with the threshold and maxCount 2
     Then it returns 2 sagas: S5, then S4
 
+  @saga-store.query-paging
+  Scenario: loadByStatus pages with maxCount and offset; loadTimedOut reads at most 100 and always from the oldest
+    Given 120 RUNNING sagas updated before a threshold, at different times
+    When sagaStore.loadByStatus is called with RUNNING and no options
+    Then it returns the 100 oldest by updated_at
+    And with { maxCount: 10, offset: 100 } it returns the 101st to 110th oldest
+    When sagaStore.loadTimedOut is called with the threshold and no maxCount
+    Then it returns the 100 oldest
+    When it is called again, with nothing changed in between
+    Then it returns the same 100, from the oldest again
+
   @saga-store.queries-filter-by-type
   Scenario Outline: loadByStatus and loadTimedOut given a sagaType return only that type's sagas
     Given RUNNING sagas of type "TransferSaga" and of type "OrderSaga", all updated before a threshold

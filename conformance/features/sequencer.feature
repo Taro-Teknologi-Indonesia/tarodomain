@@ -29,4 +29,4 @@ Feature: Sequencer
     And a second Sequencer run that starts alongside it
     When both run over the same committed events
     Then each event gets exactly one position
-    And the positions are in commit order, through the counter's lock
+    And no position is given below one already given, and the two runs commit one after the other, through the counter's lock

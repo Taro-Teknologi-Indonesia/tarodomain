@@ -39,10 +39,11 @@ Feature: Repository
     And loadOrNull with the ID of an aggregate that has events returns the aggregate
 
   @repository.exists
-  Scenario: exists is true for an aggregate with events and false for an ID with none
+  Scenario: exists is true for an aggregate with events or a snapshot, and false for an ID with neither
     Given an aggregate A whose stream holds 2 events
+    And an aggregate C with a stored snapshot and no events in its stream
     And an aggregate ID B with no snapshot and no events
-    Then the repository's exists returns true for A's id
+    Then the repository's exists returns true for A's id and for C's
     And it returns false for B
     And neither call throws
 

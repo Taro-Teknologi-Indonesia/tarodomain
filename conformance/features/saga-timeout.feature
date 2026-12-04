@@ -150,7 +150,7 @@ Feature: Saga timeout
     Given a COMPENSATING saga whose now - updatedAt has reached its compensationWindow
     When the scheduler runs
     Then the handler is not called
-    And the saga is failed with reason "compensation-stuck"
+    And the saga is failed with reason "compensation-stuck", replacing the reason set when compensation began
     And its compensations keep the steps still on the stack
     And a SAGA_COMPENSATION_STUCK dead letter naming those steps is written in the same unit of work
 
