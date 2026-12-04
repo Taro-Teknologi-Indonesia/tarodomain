@@ -80,6 +80,7 @@ These are examples, not rules: an adapter may pick any types that keep each kind
 | `0001_init.sql` | Revision 1: the schema as of spec v1.0.0. Copied byte for byte from tarodomain-rust. |
 | `0002_saga_version_result.sql` | Revision 2, for spec v2.0.0: `sagas.version` (P1), `sagas.compensations` (P7) and `processed_commands.result` (P5). On SQLite and PostgreSQL also the `event-position` counter row the Sequencer locks (P4). |
 | `0003_schema_revision.sql` | Revision 3, for spec v2.2.0: `tarodomain_schema_revision`, one row per revision of [`model.json`](model.json) the database is at, so an adapter can read a database's revision whichever migration tool applied it. Inserts revisions 1, 2 and 3. |
+| `0004_snapshot_key.sql` | Revision 4, for spec v2.2.0: `source_type` joins the `tarodomain_snapshots` primary key (§8.2). D1 and SQLite rebuild the table, keeping every snapshot. |
 
 The rules they follow are the ones above for an adapter's migrations. The files are named `NNNN_<what_it_does>.sql` and applied in number order, each once. A released file never changes, and `columns.json` records every file's sha256 to catch one that does. Each statement ends with a semicolon at the end of a line, and no comment line does, so a port can split a file into statements without parsing SQL. Until they go, a port that copies them puts them in its migrations folder unchanged, for example `crates/tarodomain-cloudflare/migrations/` for D1.
 

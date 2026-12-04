@@ -305,7 +305,8 @@ Files: cases/cases.json, cases/check.py, conformance/features/schema.feature
 [ ] Each port's plan gets a box: its adapter packages own their migrations and type map, and its schema test reads spec/schema/model.json
 Step S5.6 · Release v2.2.0
 Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
-[ ] Version line, the case list's version and the runner's package to 2.2.0, and the changelog dated. A minor release: it adds model.json, the revision record and five cases, and keeps every file a port reads today
+[ ] Only after Phase S6, which this release carries too
+[ ] Version line, the case list's version and the runner's package to 2.2.0, and the changelog dated. A minor release: it adds model.json, the revision record, the Phase S6 rules and their cases, and keeps every file a port reads today
 [ ] make cek, the schema check and the case list pass
 [ ] Tag v2.2.0, pushed from the owner's clone; ports move spec/ to it
 Step S5.7 · The dialect files go
@@ -313,3 +314,45 @@ Files: schema/d1/, schema/sqlite/, schema/postgres/, schema/columns.json (delete
 [ ] Only once every port's schema test reads model.json and its adapters ship their own migrations (the S5.5 box ticked in every port plan)
 [ ] The three directories and columns.json go. check.py checks model.json alone, and the workflow loses its PostgreSQL service
 [ ] Released with the next version; nothing a port reads is removed by then
+Phase S6 · Full coverage
+An audit of README.md against conformance/features/ (2026-12-04) found about 128 rules covered, 39 partly and 73 not at all, one scenario that contradicts the spec, and six places where the spec itself was unclear or wrong. The case list was complete in that every case had a scenario (S4.12), not in that every rule had a case. This phase settles the six, then adds or extends a case for every rule found missing or partial, each with its scenario.
+Step S6.1 · Six spec gaps decided
+Files: README.md (§8.2, §10.5, §13.1, §13.2, §14.1, §18.3, §21.2, §21.3, §24.4.3, §27.1, §27.4, §29.1), CHANGELOG.md, schema/model.json, schema/check.py, schema/columns.json, schema/README.md, schema/{d1,sqlite,postgres}/0004_snapshot_key.sql
+[x] Delivery retries: one loop per failure, the deliverer's. §21.2's in-process retry fought §10.5's queue retry. DeadLetterWriter.onFailure(handlerName, event, error, deliveries) → retry | dead-lettered: non-retryable or retryable at maxDeliveries (default 5) is dead-lettered, SAGA_EVENT_EARLY always retries (its window decides). The queue consumer retries with retryDelaySeconds (default 30) and never leaves a message unacked and unretried; the wake-up worker leaves or deletes; catch-up counts in subscriptions.failed_event_id and failed_attempts (columns the schema had and the spec never used), so a failing event no longer blocks a subscription forever, and a non-retryable one is dead-lettered, not skipped unrecorded
+[x] §13.1: "fresh" is no saga stored, not currentStep == null, so a just-started saga ignores an event it has no handler for instead of throwing SagaNotStartedError
+[x] §13.2: COMPENSATING + startsWhen → SagaAlreadyStartedError
+[x] §8.2: source_type joins the snapshots key, (source_uuid, source_type, source_version), schema revision 4. model.json gains key_revision; 0004 rebuilds the table on D1 and SQLite and alters it on PostgreSQL. check.py --require postgres passes, and a snapshot written at revision 3 survives 0004 on all three
+[x] §29.1: build() throws one error listing every issue with its own code; the error's code is theirs when they share one, else INVALID_CONFIGURATION
+[x] §14.1: in strong mode the mark is a plain insert too; losing the race on its key rolls the whole unit back and answers duplicate with the first run's result, not retried
+Step S6.2 · Cases for S6.1, and the wrong scenario
+Files: cases/cases.json, conformance/features/*.feature
+[ ] queue-consumer.retry-or-dead-letter: the retryable row calls message.retry with a delay (it said "not acked", which loses the message on Cloudflare Queues); a succeeds row; a row at maxDeliveries
+[ ] dead-letters.on-failure (outline over the four rules), catch-up.failure-counted (stop, count, dead-letter at maxDeliveries and advance, clear on success), wake-up-bus.worker-loads-by-id gains non-retryable and maxDeliveries rows
+[ ] saga.unhandled-event-ignored (a just-started saga with currentStep null), saga.state-machine gains COMPENSATING + startsWhen
+[ ] snapshot-store.type-in-key, validation.all-issues-one-error, command-idempotency.strong-lost-race
+Step S6.3 · Cases: §1–§10
+Files: cases/cases.json, conformance/features/*.feature (new: value-object, aggregate-id, aggregate)
+[ ] Envelope defaults, names and versions, freezing, serialization and rehydrate, command names and SerializedCommand; ExecutionContext ID validation; the upper-case eventId and late-step name inputs of the ID vectors
+[ ] Value objects (frozen, equality, INCOMPARABLE_VALUE, validate errors, with) and AggregateId (factories, lower case)
+[ ] AggregateRoot: version and uncommitted events, loadFromHistory, a throwing handler changes nothing, unknown events, the snapshot round trip
+[ ] Event store: stream ID convention, maxCount, reading from the start, stream queries, deleteStream, upcaster chain, registry knows
+[ ] Repository: loadOrNull, load from a snapshot, not found, save with no changes, snapshotEvery, StateRepository.save; command bus: unregistered command, dispatchAll, canDispatch
+[ ] Snapshot store list and deleteAll, the second save wins; saga store loadByCorrelationId, completedAt and failureReason, delete and count, startedAt kept across save, complete and fail (P8 and P14 depend on it)
+[ ] InMemoryEventBus fail-fast, subscribe by name, publishAllWithResults; the Cloudflare queue bus chunks at 100
+Step S6.4 · Cases: §11–§18
+Files: cases/cases.json, conformance/features/*.feature (new: projection)
+[ ] Pipelines: eventual handlers outside the unit of work, per-command consistency override, a strong saga-save conflict reruns the outer command, a nested eventual command joins, a lost enqueue caught up, context cleared, retries exhausted rethrow, computeDelay cap and jitter, UnitOfWork.execute
+[ ] Projections: handle marks once and skips repeats, unknown events marked, shard instances; processed_events deleteOld, count by handler, another instance is another mark
+[ ] Sagas: handler priority, dispatch failure saves nothing, early-event boundaries (n = c + 1, n ≤ c, no step), conflict retries exhausted, a pop-save conflict in timeout compensation not retried
+[ ] Idempotency: expired command runs again, getProcessedAt, count, list; state repository publishes events
+[ ] Catch-up: SubscriptionManager (ensure, reset, isCaughtUp false, areAllCaughtUp, lag report), hasMore, backpressure budgets, a stream subscription read with loadStreamAfterEvent
+Step S6.5 · Cases: §19–§29
+Files: cases/cases.json, conformance/features/*.feature (new: rebuild, di, builder, container, trace, validation)
+[ ] Timeouts: loadTimedOut maxCount, no handler keeps the stack, the give-up dead letter's fields
+[ ] Rebuild flow and options; dead letters count, deleteOld, 30-day retention, a replayed marked event is a repeat; RetryPolicy defaults
+[ ] Errors: every code in its category, the 4xx-only context, log level
+[ ] DI: missing dependency, lifetimes, cycles. Builder: consistency and snapshotEvery overrides. Validation: startup errors, DispatchGuard
+[ ] Leases: renew held, a worker runs a job only under its lease, overlapping CronDispatcher runs; wake-up bus sends nothing on rollback
+[ ] HTTP and containers: x-request-id sets correlationId and must be a UUID, a fresh UUIDv7 command ID, health's role, role selection, migrate exit codes, PORT default, worker serves only /health
+[ ] current_step '' loads as null; the kinds' stored encodings (uuid lower case, timestamp text order); the causation tree
+[ ] python3 cases/check.py passes, every case with a scenario; a second audit finds no rule without a case

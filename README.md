@@ -588,7 +588,7 @@ SnapshotInput: { sourceUuid, sourceVersion, sourceType, data, metadata? }
 Snapshot: SnapshotInput + { createdAt }
 ```
 
-**Primary key:** `(source_uuid, source_version)`.
+**Primary key:** `(source_uuid, source_type, source_version)`, from revision 4 (§27.4). Every read is by `sourceUuid` and `sourceType`, so two aggregate types that share a UUID keep separate snapshots. Before revision 4 the key was `(source_uuid, source_version)`, and the second type's save overwrote the first's.
 
 ---
 
@@ -678,7 +678,7 @@ Separate worker that consumes from the queue:
 2. For each message: `EventRegistry.deserialize(body)` → `DomainEvent`.
 3. `inMemoryEventBus.publish(event)` — dispatch to projections/sagas.
 4. `message.ack()` — success.
-5. On failure: `message.retry({ delaySeconds })` if retryable, else dead-letter + `ack()`.
+5. On failure: the `DeadLetterWriter` decides (§21.2), given the error and `message.attempts`. `retry` → `message.retry({ delaySeconds })`, with the consumer's `retryDelaySeconds` (default 30); `dead-lettered` → `ack()`. A message is never left unacked and unretried: on Cloudflare Queues that counts as delivered.
 
 **Early saga events** (P19) are retried here until the saga type's `earlyEventWindow` has passed since the event's `occurredAt`, then dead-lettered (§13.3). Two settings must agree with it:
 
@@ -871,8 +871,8 @@ interface ProcessedEventStore:
 1. If terminal (`COMPLETED`/`FAILED`) → throw `SagaAlreadyCompletedError`, except a `continueWhen` or `completedWhen` event for a `FAILED` saga: that is a late step, handled as in §13.2 (P14).
 2. Find handlers via convention (priority: `completedWhen` > `compensateWhen` > `continueWhen` > `startsWhen`).
 3. If no handler found:
-   - Fresh saga (`currentStep == null`) → throw `SagaNotStartedError`.
-   - Running saga → return `[]` (ignored).
+   - No saga stored for this saga ID → throw `SagaNotStartedError`.
+   - A stored saga (`RUNNING` or `COMPENSATING`) → return `[]` (ignored), even one whose `currentStep` is still null.
 4. Validate transition via `SagaStateMachine`.
 5. If invalid → throw appropriate error.
 6. Execute handler → get commands. A `compensateWhen` handler gets its commands from the stack, one entry at a time (§13.5). The framework sets each command's envelope: `id` derived from the saga type, `event.id`, the command's index and `event.occurredAt` (§2.2), `correlationId = sagaId` and `causationId = event.id` (§13.4). An `id` the handler gave the command is replaced. A compensating command's `id` comes from its stack entry instead (§2.2, P8).
@@ -903,6 +903,7 @@ RUNNING + startsWhen → SagaAlreadyStartedError
 COMPENSATING + continueWhen → COMPENSATING (stays): late step, held
 COMPENSATING + compensateWhen → COMPENSATING (stays)
 COMPENSATING + completedWhen → COMPENSATING (stays): late step, held
+COMPENSATING + startsWhen → SagaAlreadyStartedError
 
 COMPLETED + (any) → SagaAlreadyCompletedError
 FAILED + continueWhen → FAILED (stays): late step, undone
@@ -1006,13 +1007,13 @@ CommandResult: { commandId, events: EventRef[] }   // EventRef: { eventId, event
 **A repeat** is found in one of two places, and both give `CommandDispatchResult { status: 'duplicate', events: result.events }` (§4.2):
 
 - the check before dispatch finds the mark: the pipeline reads `getResult(commandId)`;
-- in eventual mode, the key rejects the mark because another run marked the command first (§11.2): the pipeline reads that run's result the same way.
+- in either mode, the key rejects the mark because another run marked the command first (§11.1, §11.2): the whole unit of work rolls back, with nothing it wrote kept (events, projections, sagas, nested commands), and the pipeline reads that run's result the same way. It is not retried.
 
 `COMMAND_ALREADY_PROCESSED` may signal a repeat inside the pipeline, for example from an adapter whose insert hit the key, but the pipeline always turns it into the `duplicate` result. It never reaches a caller or an HTTP answer, and it is not retryable: a retry would find the same mark (§22.2).
 
 **TTL:** 7-day retention (D1: scheduled cleanup. DynamoDB: native TTL). After it a repeated command ID is not recognised and runs again.
 
-**Pipeline integration:** Check before dispatch, and re-check on each retry. In both modes the mark is written inside the unit of work, so a nested command's mark commits or rolls back with the outer command's writes (§11.1, P17). In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). Inside that write the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing appended, and the run treats the command as a repeat.
+**Pipeline integration:** Check before dispatch, and re-check on each retry. In both modes the mark is written inside the unit of work, so a nested command's mark commits or rolls back with the outer command's writes (§11.1, P17). In eventual mode the mark is written in the same atomic write as the command's events (a transaction, or one D1 batch), and the bus publishes the events only after that write commits (§11.2, P3). In both modes the mark is a plain insert, not the idempotent `markProcessed`: when another run has already marked the command, the key rejects the insert, the whole write fails with nothing kept, and the run treats the command as a repeat. Two strong runs of one command usually meet first at the stream's version (§7.3); the retry then finds the mark in step 2.1. The key catches the rest, such as a command whose handler appends to a different stream each run.
 
 - **At SQL level:** `INSERT INTO processed_commands (command_id, ...) VALUES (?, ...)` is one statement of the batch or transaction that appends the events; a primary-key violation on it is the repeat.
 
@@ -1163,7 +1164,7 @@ Pull-based catch-up:
 1. `listSubscriptions()` — get all subscription cursors.
 2. For each: `loadAll(lastSeen, batchSize)` or `loadStreamAfterEvent(streamId, lastSeen, batchSize)`.
 3. For each event: `handler.handle(event)` → `ackSubscription(name, event.id)`.
-4. Retryable errors → stop (retry on next run). Non-retryable → skip + advance cursor. An early saga event past its window is dead-lettered by the handler, which returns, so the cursor moves past it instead of stopping there: one saga can't hold up the subscription (§13.3, P19).
+4. On an error the `DeadLetterWriter` decides (§21.2), counting the runs that failed on this event in the cursor's `failedEventId` and `failedAttempts` (the first failure on an event sets them to it and 1, each later one adds 1). `retry` → stop this subscription, and the next run tries the event again. `dead-lettered` → advance the cursor past the event, clearing both, and go on. A successful event clears them too. An early saga event past its window is dead-lettered by the handler, which returns, so the cursor moves past it instead of stopping there: one saga can't hold up the subscription (§13.3, P19).
 5. `hasMore` flag for pagination.
 
 ### 18.4 BackpressureController
@@ -1278,17 +1279,20 @@ interface DeadLetterStore:
 
 ### 21.2 DeadLetterWriter
 
-Combines `RetryPolicy` + `DeadLetterStore`:
+A failed delivery is retried by whatever delivers it: the queue for the queue consumer (§10.5) and the wake-up worker (§24.4.3), the next run for the CronDispatcher (§18.3). Nothing retries a handler in process as well, so one failure is never retried by two loops at once. The `DeadLetterWriter` decides when that stops:
 
 ```
-executeWithRetry(handlerName, event, operation) → T
+onFailure(handlerName, event, error, deliveries) → 'retry' | 'dead-lettered'
 ```
 
-**Flow:**
+`deliveries` is how many times the event has now failed for this handler, this one included: `message.attempts` on Cloudflare Queues, `ApproximateReceiveCount` on SQS, the cursor's `failedAttempts` in catch-up.
 
-1. `retryPolicy.withRetry(operation)` — retry on retryable errors.
-2. If all retries exhausted → `deadLetterStore.write({ handlerName, eventId, ... })`.
-3. Re-throw (caller acks the message — it's in the DLQ).
+1. A non-retryable error (§22.1) → write the dead letter, `dead-lettered`.
+2. `SAGA_EVENT_EARLY` → `retry`, whatever `deliveries` is: the saga handler dead-letters the event itself once its `earlyEventWindow` has passed (§13.3, P19).
+3. Any other retryable error, with `deliveries` below `maxDeliveries` (default 5) → `retry`.
+4. Otherwise → write the dead letter, `dead-lettered`.
+
+The dead letter holds `handlerName`, the event's ID and type, the event as `payload`, the error's code and message, and `attempts` = `deliveries`. The caller then acks or deletes the message, or advances the cursor. The queue's own retry limit must be above `maxDeliveries` (and last the early-event window, §10.5), so the platform never drops a message the framework has not dead-lettered.
 
 **Replay:** `replay(id)` loads the entry, loads its event from the event store by ID (`loadByIds`, §3.2), and hands it to the handler named in the entry, as the queue consumer would. On success the entry is deleted; on failure it stays, with the new error. A handler's idempotency applies as usual, so replaying an event the handler has since marked is a repeat (§14.2). An early saga event dead-lettered after its window (P19) is handled this way once the step before it is saved.
 
@@ -1303,7 +1307,7 @@ class RetryPolicy:
   withRetry(operation, onAttempt?) → T
 ```
 
-Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter.
+Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter. For retrying a single call in process, such as a store call over a flaky connection. Event delivery is not retried this way (§21.2).
 
 ---
 
@@ -1470,7 +1474,7 @@ WakeUp: { correlationId, eventIds: string[] }   // the committed events, in appe
 
 - **MessageGroupId** = `correlationId`. SQS hands a group's messages out one at a time, in order, so the events of one business transaction, and of the saga it drives (§13.4), are handled in commit order and never by two workers at once. Different correlation IDs run in parallel.
 - **MessageDeduplicationId** = the first event ID, so a resend after a lost answer is dropped.
-- **The worker** loads the events from the event store by ID (`loadByIds`, §3.2), dispatches them to its `InMemoryEventBus` as the queue consumer does (§10.5), and deletes the message. On a retryable error it leaves the message, and SQS delivers it again after the visibility timeout.
+- **The worker** loads the events from the event store by ID (`loadByIds`, §3.2), dispatches them to its `InMemoryEventBus` as the queue consumer does (§10.5), and deletes the message. On an error the `DeadLetterWriter` decides (§21.2), given the message's `ApproximateReceiveCount`: `retry` → it leaves the message, and SQS delivers it again after the visibility timeout; `dead-lettered` → it deletes the message.
 - **The store is the source of truth.** A message holds IDs only, so it stays small and never disagrees with what committed. A lost or failed send is caught up by the CronDispatcher from positions (§18.3).
 
 ---
@@ -1582,13 +1586,13 @@ The SQL directories `schema/d1/`, `schema/sqlite/` and `schema/postgres/`, and `
 
 ### 27.1 Tables (12 total)
 
-Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *r2* marks the ones revision 2 adds. *at-insert* and *sequenced* are the position models (§27.3).
+Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *r2* marks the ones revision 2 adds, *r4* the key revision 4 changes. *at-insert* and *sequenced* are the position models (§27.3).
 
 | # | Table | Purpose | Columns | Primary key | Other keys and indexes |
 |---|---|---|---|---|---|
 | 1 | `events` | Append-only event log, with each event's stream and position | `seq` (sequenced), `position`, `event_id`, `stream_id`, `stream_category`, `stream_version`, `event_type`, `event_version`, `causation_id`, `correlation_id`, `command_causation_id`, `data`, `metadata`, `occurred_at` | at-insert: `position`. sequenced: `seq` | UNIQUE `event_id`; UNIQUE `(stream_id, stream_version)`; UNIQUE `position` (sequenced); index `(stream_category, position)`; index `(correlation_id, position)` at-insert, `(correlation_id, seq)` sequenced; index on `seq` where `position` is null (sequenced) |
 | 2 | `streams` | Stream metadata | `stream_id`, `version`, `created_at`, `updated_at` | `stream_id` | |
-| 3 | `snapshots` | Aggregate state cache | `source_uuid`, `source_version`, `source_type`, `data`, `metadata`, `created_at` | `(source_uuid, source_version)` | |
+| 3 | `snapshots` | Aggregate state cache | `source_uuid`, `source_version`, `source_type`, `data`, `metadata`, `created_at` | `(source_uuid, source_type, source_version)` *r4* | |
 | 4 | `subscriptions` | Persistent cursor | `subscription_name`, `stream_id`, `last_seen`, `last_position`, `created_at`, `failed_event_id`, `failed_attempts` | `subscription_name` | |
 | 5 | `processed_events` | Projection/saga idempotency | `handler_name`, `handler_instance` (`''` for none), `event_id`, `processed_at` | `(handler_name, handler_instance, event_id)` | index `processed_at` |
 | 6 | `sagas` | Process manager state | `saga_type`, `saga_id`, `correlation_id`, `state`, `status`, `current_step`, `failure_reason`, `started_at`, `updated_at`, `completed_at`, `version` *r2*, `compensations` *r2* | `(saga_type, saga_id)` | index `correlation_id`; index `(status, updated_at)` |
@@ -1639,6 +1643,7 @@ The tables change by **revisions**, numbered from 1. `model.json` lists them, th
 | 1 | 1.0.0 | Every table and column not marked otherwise | |
 | 2 | 2.0.0 | `sagas.version`, `sagas.compensations`, `processed_commands.result`; under the sequenced model, the `event-position` row of `counters` | `version` 1, `compensations` `[]`, `result` null; the counter at the highest position, or 0 |
 | 3 | 2.2.0 | `schema_revision` | a row for each of revisions 1, 2 and 3 |
+| 4 | 2.2.0 | `source_type` in the `snapshots` primary key (§8.2) | every snapshot kept, under the new key |
 
 - **An adapter's migrations** apply the revisions in order, each once, and insert the revision's row into `schema_revision` in the same transaction as its change. A database's revision is its highest row. A released migration never changes: a database that has applied it won't apply it again, so a change would reach new databases only. A fix is the adapter's next migration.
 - **`initialize()`** (§24.1) applies the revisions the adapter has and the database lacks.
@@ -1700,7 +1705,7 @@ CorrelationTrace.formatTree(tree) → string  // human-readable
 - Projections have at least one `on[EventName]` handler.
 - All referenced event types are registered in `EventRegistry`.
 
-**Errors** → throw `InvalidConfigurationError` with all issues listed.
+**Errors** → `build()` checks everything first, then throws one error listing every issue, each with its own code and the registration it is about. The error's code is the issues' code when they all share one (`SAGA_STEPS_UNDECLARED` when that is the only fault), otherwise `INVALID_CONFIGURATION`.
 **Warnings** → logged (non-blocking).
 
 ### 29.2 Runtime Validation (G8)

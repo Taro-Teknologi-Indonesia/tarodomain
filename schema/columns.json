@@ -27,7 +27,10 @@
     "postgres/0002_saga_version_result.sql": "b8e8ed08b47e868d73a2248aa9d093a29cac63f1b7641dd4f279c0444c604bb4",
     "d1/0003_schema_revision.sql": "010560778809e6ed144de7ac733f8831d49517bd16c9a58543d80c71a0ca900a",
     "sqlite/0003_schema_revision.sql": "f1e6aa19950b8fad017abb32f40ed026ed77e50d0cecacd20fbe7ad2932021a0",
-    "postgres/0003_schema_revision.sql": "ce5dedc0ce35df553f18098d3334dc83b5bcb9728dfdd72f3a801170a5805291"
+    "postgres/0003_schema_revision.sql": "ce5dedc0ce35df553f18098d3334dc83b5bcb9728dfdd72f3a801170a5805291",
+    "d1/0004_snapshot_key.sql": "657d35e8539ff9ae655f9250d031f8239b9edb92f3037c655fccce037f7479ea",
+    "sqlite/0004_snapshot_key.sql": "0f71d16b196393436a4d7d96bb02a6b7da67ed139975fb7576d1404270caf113",
+    "postgres/0004_snapshot_key.sql": "30af0772937630dac0f4b3de740902110dd903bbdf9143b4427de8ee3ce538ed"
   },
   "tables": {
     "tarodomain_dead_letters": {
@@ -721,6 +724,7 @@
       ],
       "primary_key": [
         "source_uuid",
+        "source_type",
         "source_version"
       ],
       "indexes": []

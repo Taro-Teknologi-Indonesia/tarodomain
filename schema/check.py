@@ -470,10 +470,12 @@ def check_model(model):
                 E(f"model: {where} names position model {pm!r}")
         if "position_models" in entry and not entry["position_models"]:
             E(f"model: {where} has an empty position_models")
-        r = entry.get("revision")
-        if r is not None:
+        for key in ("revision", "key_revision"):
+            r = entry.get(key)
+            if r is None:
+                continue
             if not isinstance(r, int) or not 2 <= r <= last:
-                E(f"model: {where} revision {r!r} is not one of revisions 2–{last}")
+                E(f"model: {where} {key} {r!r} is not one of revisions 2–{last}")
             named.add(r)
 
     for name, t in model["tables"].items():
@@ -555,7 +557,7 @@ def check_model(model):
                 E(f"model: {where} names column {col}")
     for r in range(2, last + 1):
         if r not in named:
-            E(f"model: revision {r} is named by no table, column or required row")
+            E(f"model: revision {r} is named by no table, column, key or required row")
     return errors
 
 

@@ -8,7 +8,8 @@
     "primary_key, unique": "Column lists. Given per position model when the models differ.",
     "indexes": "Indexes other than the primary key and unique keys. Each is a lookup the spec's queries need, in column order; an adapter may name it as it likes. where: a partial index, over only the rows the condition holds for. An adapter whose database has no partial indexes indexes every row.",
     "revision": "On a table or column: the revision that added it. Absent: revision 1. A column of a table that has a revision is from that revision.",
-    "names": "Table and column names are as given: every adapter uses them, so that the spec's queries, a schema test and an adapter joining an existing database all name the same things."
+    "names": "Table and column names are as given: every adapter uses them, so that the spec's queries, a schema test and an adapter joining an existing database all name the same things.",
+    "key_revision": "On a table: the revision that last changed its primary key. Absent: the key is revision 1's, or its table's."
   },
   "kinds": {
     "uuid": "A UUID (§28). Stored or compared as text it is lower case with hyphens, 36 characters.",
@@ -46,6 +47,14 @@
       "change": "tarodomain_schema_revision, the record of which revisions a database is at.",
       "fills": {
         "tarodomain_schema_revision": "a row for each of revisions 1, 2 and 3, each applied_at the time revision 3 is applied"
+      }
+    },
+    {
+      "revision": 4,
+      "spec": "2.2.0",
+      "change": "source_type joins the primary key of tarodomain_snapshots, which becomes (source_uuid, source_type, source_version): every read is by source UUID and type, so two aggregate types that share a UUID keep separate snapshots (§8.2).",
+      "fills": {
+        "tarodomain_snapshots": "every snapshot kept, under the new key; no two rows can clash, since the old key was narrower"
       }
     }
   ],
@@ -252,6 +261,7 @@
       ]
     },
     "tarodomain_snapshots": {
+      "key_revision": 4,
       "columns": [
         {
           "name": "source_uuid",
@@ -286,6 +296,7 @@
       ],
       "primary_key": [
         "source_uuid",
+        "source_type",
         "source_version"
       ]
     },
