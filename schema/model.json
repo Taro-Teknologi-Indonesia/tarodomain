@@ -1,0 +1,590 @@
+{
+  "about": "The TaroDomain schema, the same for every database product (README §27). An adapter reads this file through its spec/ submodule (spec/schema/model.json) with its standard library's JSON reader, picks a type of its database for each kind, keeps that kind's rule, and writes its own migrations. schema/README.md is the guide to writing an adapter.",
+  "conventions": {
+    "kind": "One of kinds. Given per position model as {model: kind} when the models differ.",
+    "nullable": "false: every row has a value. Given per position model when the models differ.",
+    "default": "The value a row gets when an insert gives none, as JSON of the column's kind: a json column's default is the JSON document itself. Absent: no default, and every insert gives the value (or null, on a nullable column).",
+    "position_models": "On a table, column or index: the position models it is in. Absent: it is in both.",
+    "primary_key, unique": "Column lists. Given per position model when the models differ.",
+    "indexes": "Indexes other than the primary key and unique keys. Each is a lookup the spec's queries need, in column order; an adapter may name it as it likes. where: a partial index, over only the rows the condition holds for. An adapter whose database has no partial indexes indexes every row.",
+    "revision": "On a column: the revision that added it. Absent: revision 1.",
+    "names": "Table and column names are as given: every adapter uses them, so that the spec's queries, a schema test and an adapter joining an existing database all name the same things."
+  },
+  "kinds": {
+    "uuid": "A UUID (§28). Stored or compared as text it is lower case with hyphens, 36 characters.",
+    "text": "A UTF-8 string of any length. '' is a value, distinct from null.",
+    "int64": "A signed 64-bit integer.",
+    "autonumber": "An int64 the database assigns on insert: each greater than every one assigned before in that table, and never reused, even after a rollback or a delete. Gaps are allowed.",
+    "timestamp": "An instant in UTC, at millisecond precision or finer, written with milliseconds. Stored as text it is ISO 8601 with milliseconds and Z, 'YYYY-MM-DDTHH:MM:SS.sssZ', so text order is time order. A type with a time zone stores it as UTC; one without stores the UTC wall-clock time.",
+    "epoch_ms": "An int64: milliseconds since 1970-01-01T00:00:00Z.",
+    "json": "A JSON document (RFC 8259), of the shape §27.1 gives for the column. A database may store it as text or in a JSON type, and need not keep whitespace or key order; a reader compares parsed values."
+  },
+  "position_models": {
+    "at-insert": "One writer at a time (D1, §24.3). tarodomain_events.position is the autonumber primary key, so key order is commit order. No seq column, no Sequencer and no tarodomain_counters table.",
+    "sequenced": "Several writers (§24.4.1). tarodomain_events.seq is the autonumber primary key, in insert order. position is null until the Sequencer gives it, in commit order, from the event-position row of tarodomain_counters, which it locks while it does."
+  },
+  "revisions": [
+    {
+      "revision": 1,
+      "spec": "1.0.0",
+      "change": "The schema as of spec v1.0.0: every table and column without a revision."
+    },
+    {
+      "revision": 2,
+      "spec": "2.0.0",
+      "change": "sagas.version (P1), sagas.compensations (P7), processed_commands.result (P5), and under the sequenced model the event-position row of tarodomain_counters (P4).",
+      "fills": {
+        "tarodomain_sagas.version": "1: a saga saved before revision 2 has been saved at least once",
+        "tarodomain_sagas.compensations": "[]: the stack was not stored before revision 2",
+        "tarodomain_processed_commands.result": "null: a mark written before revision 2 has no stored result",
+        "tarodomain_counters event-position": "the highest position in tarodomain_events, or 0 when there is none"
+      }
+    }
+  ],
+  "required_rows": [
+    {
+      "table": "tarodomain_counters",
+      "position_models": [
+        "sequenced"
+      ],
+      "revision": 2,
+      "row": {
+        "name": "event-position"
+      },
+      "rule": "Exists from revision 2 on. value is the last position the Sequencer gave; revision 2 starts it as fills says."
+    }
+  ],
+  "tables": {
+    "tarodomain_events": {
+      "columns": [
+        {
+          "name": "seq",
+          "kind": "autonumber",
+          "nullable": false,
+          "position_models": [
+            "sequenced"
+          ]
+        },
+        {
+          "name": "position",
+          "kind": {
+            "at-insert": "autonumber",
+            "sequenced": "int64"
+          },
+          "nullable": {
+            "at-insert": false,
+            "sequenced": true
+          }
+        },
+        {
+          "name": "event_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "stream_id",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "stream_category",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "stream_version",
+          "kind": "int64",
+          "nullable": false
+        },
+        {
+          "name": "event_type",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "event_version",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "causation_id",
+          "kind": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "correlation_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "command_causation_id",
+          "kind": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "data",
+          "kind": "json",
+          "nullable": false
+        },
+        {
+          "name": "metadata",
+          "kind": "json",
+          "nullable": false
+        },
+        {
+          "name": "occurred_at",
+          "kind": "timestamp",
+          "nullable": false
+        }
+      ],
+      "primary_key": {
+        "at-insert": [
+          "position"
+        ],
+        "sequenced": [
+          "seq"
+        ]
+      },
+      "unique": {
+        "at-insert": [
+          [
+            "event_id"
+          ],
+          [
+            "stream_id",
+            "stream_version"
+          ]
+        ],
+        "sequenced": [
+          [
+            "event_id"
+          ],
+          [
+            "position"
+          ],
+          [
+            "stream_id",
+            "stream_version"
+          ]
+        ]
+      },
+      "indexes": [
+        {
+          "name": "tarodomain_events_category",
+          "columns": [
+            "stream_category",
+            "position"
+          ]
+        },
+        {
+          "name": "tarodomain_events_correlation",
+          "columns": [
+            "correlation_id",
+            "position"
+          ],
+          "position_models": [
+            "at-insert"
+          ]
+        },
+        {
+          "name": "tarodomain_events_correlation",
+          "columns": [
+            "correlation_id",
+            "seq"
+          ],
+          "position_models": [
+            "sequenced"
+          ]
+        },
+        {
+          "name": "tarodomain_events_unpositioned",
+          "columns": [
+            "seq"
+          ],
+          "position_models": [
+            "sequenced"
+          ],
+          "where": "position is null"
+        }
+      ]
+    },
+    "tarodomain_streams": {
+      "columns": [
+        {
+          "name": "stream_id",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "version",
+          "kind": "int64",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "kind": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "kind": "timestamp",
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "stream_id"
+      ]
+    },
+    "tarodomain_snapshots": {
+      "columns": [
+        {
+          "name": "source_uuid",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "source_version",
+          "kind": "int64",
+          "nullable": false
+        },
+        {
+          "name": "source_type",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "data",
+          "kind": "json",
+          "nullable": false
+        },
+        {
+          "name": "metadata",
+          "kind": "json",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "kind": "timestamp",
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "source_uuid",
+        "source_version"
+      ]
+    },
+    "tarodomain_subscriptions": {
+      "columns": [
+        {
+          "name": "subscription_name",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "stream_id",
+          "kind": "text",
+          "nullable": true
+        },
+        {
+          "name": "last_seen",
+          "kind": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "last_position",
+          "kind": "int64",
+          "nullable": false,
+          "default": 0
+        },
+        {
+          "name": "created_at",
+          "kind": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "failed_event_id",
+          "kind": "uuid",
+          "nullable": true
+        },
+        {
+          "name": "failed_attempts",
+          "kind": "int64",
+          "nullable": false,
+          "default": 0
+        }
+      ],
+      "primary_key": [
+        "subscription_name"
+      ]
+    },
+    "tarodomain_processed_events": {
+      "columns": [
+        {
+          "name": "handler_name",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "handler_instance",
+          "kind": "text",
+          "nullable": false,
+          "default": ""
+        },
+        {
+          "name": "event_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "processed_at",
+          "kind": "timestamp",
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "handler_name",
+        "handler_instance",
+        "event_id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_processed_events_at",
+          "columns": [
+            "processed_at"
+          ]
+        }
+      ]
+    },
+    "tarodomain_sagas": {
+      "columns": [
+        {
+          "name": "saga_type",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "saga_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "correlation_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "state",
+          "kind": "json",
+          "nullable": false
+        },
+        {
+          "name": "status",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "current_step",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "failure_reason",
+          "kind": "text",
+          "nullable": true
+        },
+        {
+          "name": "started_at",
+          "kind": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "updated_at",
+          "kind": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "completed_at",
+          "kind": "timestamp",
+          "nullable": true
+        },
+        {
+          "name": "version",
+          "kind": "int64",
+          "nullable": false,
+          "default": 1,
+          "revision": 2
+        },
+        {
+          "name": "compensations",
+          "kind": "json",
+          "nullable": false,
+          "default": [],
+          "revision": 2
+        }
+      ],
+      "primary_key": [
+        "saga_type",
+        "saga_id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_sagas_correlation",
+          "columns": [
+            "correlation_id"
+          ]
+        },
+        {
+          "name": "tarodomain_sagas_status",
+          "columns": [
+            "status",
+            "updated_at"
+          ]
+        }
+      ]
+    },
+    "tarodomain_dead_letters": {
+      "columns": [
+        {
+          "name": "id",
+          "kind": "autonumber",
+          "nullable": false
+        },
+        {
+          "name": "handler_name",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "event_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "event_type",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "payload",
+          "kind": "json",
+          "nullable": false
+        },
+        {
+          "name": "error_code",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "error_message",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "attempts",
+          "kind": "int64",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "kind": "timestamp",
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_dead_letters_event",
+          "columns": [
+            "event_id",
+            "handler_name"
+          ]
+        }
+      ]
+    },
+    "tarodomain_processed_commands": {
+      "columns": [
+        {
+          "name": "command_id",
+          "kind": "uuid",
+          "nullable": false
+        },
+        {
+          "name": "command_type",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "handler_name",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "processed_at",
+          "kind": "timestamp",
+          "nullable": false
+        },
+        {
+          "name": "result",
+          "kind": "json",
+          "nullable": true,
+          "revision": 2
+        }
+      ],
+      "primary_key": [
+        "command_id"
+      ],
+      "indexes": [
+        {
+          "name": "tarodomain_processed_commands_at",
+          "columns": [
+            "processed_at"
+          ]
+        }
+      ]
+    },
+    "tarodomain_counters": {
+      "columns": [
+        {
+          "name": "name",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "value",
+          "kind": "int64",
+          "nullable": false
+        }
+      ],
+      "position_models": [
+        "sequenced"
+      ],
+      "primary_key": [
+        "name"
+      ]
+    },
+    "tarodomain_locks": {
+      "columns": [
+        {
+          "name": "name",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "holder",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "expires_at",
+          "kind": "epoch_ms",
+          "nullable": false
+        }
+      ],
+      "primary_key": [
+        "name"
+      ]
+    }
+  }
+}

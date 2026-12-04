@@ -261,3 +261,46 @@ Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
 [x] Version line, the case list's version and the runner's package to 2.1.1, and the changelog dated. A patch: it fixes v2.1.0's P20 rule and adds no setting
 [x] make cek (Timeout with Resume "direct"), the schema check and the case list pass
 [ ] Tag v2.1.1, pushed from the owner's clone; ports move spec/ to it
+Phase S5 · A database-neutral schema
+The spec stops shipping SQL. It defines the tables once, without naming a database product: each column has a kind (uuid, text, int64, autonumber, timestamp, epoch_ms, json), each kind has a rule for how its values are written, and the spec's existing behaviour rules stay as they are. Each adapter package (tarodomain-rust's sqlx and Cloudflare crates, tarodomain-go-postgres …) owns its migrations, its map from kinds to its database's types, and its repositories. Everything an adapter needs is in this repo, so it reaches every port through its spec/ submodule. The dialect files stay until every port has moved off them, so no port breaks when it moves its pin: no step here is a breaking change.
+Step S5.1 · model.json
+Files: schema/model.json (new)
+[x] Every table, with its columns in order, each column's name, kind and nullability, and its default as a JSON value of its kind (0, 1, '', []), then the primary key, unique keys and indexes. The one partial index's condition is "position is null", not SQL; a database with no partial indexes indexes every row
+[x] kinds: each kind's encoding rule. uuid is lower case with hyphens; a timestamp is UTC, at least millisecond precision, and ISO 8601 with milliseconds where it is stored as text; epoch_ms is milliseconds since the Unix epoch; json is the document §27.1 describes for that column; autonumber is assigned by the database, increases, and is never reused
+[x] position_models: at-insert (one writer: events.position is the autonumber key, no counters table, as on D1) and sequenced (seq is the autonumber key, position starts unassigned and the Sequencer sets it, counters holds the event-position row, §24.4.1). Each table or column that belongs to only one model says which model
+[x] revisions: 1 (the schema as of v1.0.0) and 2 (sagas.version, sagas.compensations, processed_commands.result and the event-position row, with how rows saved before it are filled in: version 1, compensations [], result null, the counter at the highest position or 0). A column added after revision 1 names its revision. Revision 3 comes with Step S5.2
+[x] required_rows: the rows a database at a given revision must hold (counters' event-position under the sequenced model)
+[x] Generated from columns.json: the same 10 tables and 66 columns in the same order, and the same keys and indexes. Table and column names are kept, so every adapter's queries name the same things
+Step S5.2 · The revision record
+Files: schema/model.json, schema/d1/0003_schema_revision.sql, schema/sqlite/0003_schema_revision.sql, schema/postgres/0003_schema_revision.sql, schema/columns.json
+[ ] New table tarodomain_schema_revision (revision int64 primary key, applied_at timestamp): one row per revision applied, whichever migration tool applied it. Any adapter can read which revision a database is at without knowing another adapter's migration tool
+[ ] 0003 in each dialect directory creates it and inserts revisions 1, 2 and 3, so ports still copying the files stay in step with model.json
+[ ] python3 schema/check.py --write records 0003; the columns.json diff is the new table only
+Step S5.3 · check.py checks the model
+Files: schema/check.py, .github/workflows/schema.yml
+[ ] model.json is checked against itself: every column has a known kind, defaults suit their kind, keys and indexes name existing columns, every table and column added after revision 1 is named by a revision, and every position-model mark names a defined model
+[ ] For as long as the dialect directories exist, each one is checked against model.json through a reference map from kind to type for D1, SQLite and PostgreSQL (D1 is at-insert, SQLite and PostgreSQL are sequenced). The map lives in check.py, not in the spec
+[ ] python3 schema/check.py --require postgres passes
+Step S5.4 · The adapter guide and §27
+Files: schema/README.md, README.md (§7.3, §24.3, §24.4, §26.4, §27, Glossary), CHANGELOG.md
+[ ] schema/README.md becomes the guide for writing an adapter: read spec/schema/model.json with the standard library's JSON reader; choose a type for each kind that keeps its encoding rule; declare at-insert or sequenced; write migrations in the adapter package, one per revision, never changing a released one; record each revision in tarodomain_schema_revision; and write the adapter's schema test
+[ ] Joining a database: an adapter whose migrations didn't create the tables reads tarodomain_schema_revision and checks the tables against model.json through its own type map before it starts. A revision it doesn't know, or a type that differs from its own map, stops it with an error naming the table and column. Two adapters can share one database when their type maps and position models match; otherwise each needs its own database
+[ ] §27 states the model in neutral terms and points at model.json; §27.2 becomes the kinds and their encoding rules. The D1, SQLite, PostgreSQL and Serverpod type tables move to schema/README.md as examples, not rules, with Serverpod's id column as Serverpod's own mapping
+[ ] §24.3, §24.4 and §26.4 say a provider applies its own adapter's migrations, not schema/<dialect>/
+[ ] The dialect directories, columns.json and the 0001–0003 files are marked deprecated, to be removed in Step S5.7
+Step S5.5 · Schema cases
+Files: cases/cases.json, cases/check.py, conformance/features/schema.feature
+[ ] schema.matches-columns-json becomes schema.matches-model: the adapter's migrations on an empty database give the tables of model.json, through its type map and position model
+[ ] New: schema.records-revision (each revision applied is recorded), schema.fills-revision-2 (rows saved before revision 2 get version 1, compensations [], result null), schema.refuses-unknown-revision and schema.refuses-mismatched-table (joining a database)
+[ ] Each case a scenario in schema.feature; python3 cases/check.py passes
+[ ] Each port's plan gets a box: its adapter packages own their migrations and type map, and its schema test reads spec/schema/model.json
+Step S5.6 · Release v2.2.0
+Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
+[ ] Version line, the case list's version and the runner's package to 2.2.0, and the changelog dated. A minor release: it adds model.json, the revision record and five cases, and keeps every file a port reads today
+[ ] make cek, the schema check and the case list pass
+[ ] Tag v2.2.0, pushed from the owner's clone; ports move spec/ to it
+Step S5.7 · The dialect files go
+Files: schema/d1/, schema/sqlite/, schema/postgres/, schema/columns.json (deleted), schema/check.py, .github/workflows/schema.yml, schema/README.md
+[ ] Only once every port's schema test reads model.json and its adapters ship their own migrations (the S5.5 box ticked in every port plan)
+[ ] The three directories and columns.json go. check.py checks model.json alone, and the workflow loses its PostgreSQL service
+[ ] Released with the next version; nothing a port reads is removed by then
