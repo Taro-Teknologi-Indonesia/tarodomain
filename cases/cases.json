@@ -379,6 +379,37 @@
       "summary": "loadByStatus returns the sagas of one status ordered by updated_at ascending."
     },
     {
+      "id": "projection.handle-marks-once",
+      "kind": "contract",
+      "sections": [
+        "§12.1",
+        "§12.2",
+        "§14.2"
+      ],
+      "problems": [],
+      "summary": "Projection.handle(event) checks processedEvents.exists(name, instanceId, event.id) and skips a marked event; for an unmarked one it calls on<EventName> once, then markProcessed(name, instanceId, event.id). A handler that throws leaves the event unmarked, so a later handle calls it again."
+    },
+    {
+      "id": "projection.unknown-event-marked",
+      "kind": "contract",
+      "sections": [
+        "§12.1",
+        "§12.2"
+      ],
+      "problems": [],
+      "summary": "An event whose type has no on<EventName> method on the projection is skipped without an error and marked processed, so it is not retried."
+    },
+    {
+      "id": "projection.shard-instance",
+      "kind": "contract",
+      "sections": [
+        "§12.1",
+        "§12.3"
+      ],
+      "problems": [],
+      "summary": "A ShardProjection's getInstanceId gives each shard its own instance; a shard handles only the events whose hash(shardKey) % shardCount matches it, and marks them with handler_name the projection's name and handler_instance the shard's name. A projection that is not sharded marks with handler_instance its own name."
+    },
+    {
       "id": "processed-events.mark-idempotent",
       "kind": "contract",
       "sections": [
@@ -386,6 +417,16 @@
       ],
       "problems": [],
       "summary": "markProcessed twice for the same (handler, instance, event) keeps one mark, and exists sees it."
+    },
+    {
+      "id": "processed-events.instance-separate-mark",
+      "kind": "contract",
+      "sections": [
+        "§12.3",
+        "§14.2"
+      ],
+      "problems": [],
+      "summary": "The same handler name and event ID under another handler instance is a separate mark: after marks for instances \"saga-1\" and \"saga-2\", exists is true for both, false for \"saga-3\", and count for the handler is 2."
     },
     {
       "id": "processed-events.delete-by-handler",
@@ -396,6 +437,24 @@
       ],
       "problems": [],
       "summary": "deleteByHandler removes one handler's marks (and one instance's when given) and returns the count."
+    },
+    {
+      "id": "processed-events.count-by-handler",
+      "kind": "contract",
+      "sections": [
+        "§12.3"
+      ],
+      "problems": [],
+      "summary": "count(handlerName) counts the handler's marks of every instance, and count(handlerName, handlerInstance) those of one instance: with 2 marks for \"orders\"/\"a\", 1 for \"orders\"/\"b\" and 1 for \"billing\", count(\"orders\") is 3, count(\"orders\", \"a\") is 2 and count(\"billing\") is 1."
+    },
+    {
+      "id": "processed-events.delete-old",
+      "kind": "contract",
+      "sections": [
+        "§12.3"
+      ],
+      "problems": [],
+      "summary": "deleteOld(olderThan) deletes the marks processed before olderThan, of every handler, and returns how many it deleted; marks processed after it remain."
     },
     {
       "id": "command-idempotency.result-stored",
@@ -427,6 +486,25 @@
       ],
       "problems": [],
       "summary": "deleteOld removes marks older than the given time and returns the count."
+    },
+    {
+      "id": "command-idempotency.queries",
+      "kind": "contract",
+      "sections": [
+        "§14.1"
+      ],
+      "problems": [],
+      "summary": "getProcessedAt(commandId) returns when the command was marked, and null for an unmarked ID; count() counts every mark and count(handlerName) one handler's; list(handlerName) returns that handler's marks only."
+    },
+    {
+      "id": "command-idempotency.ttl-expired-runs-again",
+      "kind": "contract",
+      "sections": [
+        "§14.1",
+        "§14.2"
+      ],
+      "problems": [],
+      "summary": "processed_commands marks are kept 7 days and processed_events marks 30: the retention cleanup removes a mark older than that and keeps a younger one, and a command ID whose mark was removed runs its handler again, as an event whose mark was removed is handled again."
     },
     {
       "id": "dead-letters.write-and-read",
@@ -622,6 +700,15 @@
       "summary": "Inside a unit of work, sagaStore.load returns the saga as the unit last saved it, and the next save expects that version."
     },
     {
+      "id": "unit-of-work.execute",
+      "kind": "contract",
+      "sections": [
+        "§11.4"
+      ],
+      "problems": [],
+      "summary": "isActive is true between begin() and commit() or rollback(), and false after either. execute(work) begins a unit of work, runs work and commits, returning work's result; when work throws it rolls back, keeping none of the writes, and rethrows the error."
+    },
+    {
       "id": "pipeline.strong-all-or-nothing",
       "kind": "contract",
       "sections": [
@@ -653,6 +740,49 @@
         "P3"
       ],
       "summary": "The eventual bus sends nothing before the commit, and nothing for an attempt that rolled back or lost the mark's race."
+    },
+    {
+      "id": "pipeline.eventual-handlers-outside-unit",
+      "kind": "contract",
+      "sections": [
+        "§11.2",
+        "§11.4",
+        "§15.2"
+      ],
+      "problems": [],
+      "summary": "In eventual mode the unit of work holds only the append and the processed_commands mark: no projection or saga runs while the command is dispatched. They run later in the queue consumer, and a projection that throws there leaves the command's committed events and mark in place."
+    },
+    {
+      "id": "pipeline.eventual-lost-enqueue-caught-up",
+      "kind": "contract",
+      "sections": [
+        "§11.2",
+        "§15.2",
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "When the enqueue after an eventual command's commit fails, or the run dies after the commit and before the enqueue, the events and the mark stay in the store, and the CronDispatcher's next run reads them after the subscription's cursor and hands them to the handlers."
+    },
+    {
+      "id": "pipeline.per-command-override",
+      "kind": "contract",
+      "sections": [
+        "§11.3",
+        "§15.3"
+      ],
+      "problems": [],
+      "summary": "Framework.dispatch picks the pipeline from commandOverrides.get(command.class) ?? defaultConsistency: a command registered with consistency 'strong' under an eventual default runs in the StrongConsistencyPipeline, one registered 'eventual' under a strong default runs in the EventualConsistencyPipeline, and a command without an override runs in the default's pipeline."
+    },
+    {
+      "id": "pipeline.context-cleared",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§11.2",
+        "§5.5"
+      ],
+      "problems": [],
+      "summary": "The pipeline sets the ExecutionContext to the command's correlationId and its id as causationId before the handler runs, and clears it after the handler returns, so no correlationId or causationId is left set after dispatch returns."
     },
     {
       "id": "pipeline.mark-race-is-duplicate",
@@ -701,6 +831,26 @@
       "summary": "A domain or configuration error is not retried."
     },
     {
+      "id": "pipeline.retry-exhausted-rethrows",
+      "kind": "contract",
+      "sections": [
+        "§11.5",
+        "§16.2"
+      ],
+      "problems": [],
+      "summary": "A command whose save throws OptimisticConcurrencyError on every attempt runs 4 times under the default of 3 retries, the first attempt and 3 retries; after the last the conflict goes up to the caller, and none of the command's events and no processed_commands mark are stored."
+    },
+    {
+      "id": "pipeline.compute-delay",
+      "kind": "contract",
+      "sections": [
+        "§11.5",
+        "§16.2"
+      ],
+      "problems": [],
+      "summary": "With initialMs 10, multiplier 2 and maxMs 30, computeDelay(attempt) is initialMs * multiplier^attempt capped at maxMs, with ±10% jitter: attempt 0 gives 9–11 ms, attempt 1 gives 18–22 ms, attempts 2 and 5 give 27–33 ms."
+    },
+    {
       "id": "pipeline.nested-joins-unit-of-work",
       "kind": "contract",
       "sections": [
@@ -711,6 +861,18 @@
         "P15"
       ],
       "summary": "A command dispatched inside an active unit of work commits with the outer command, and an outer rollback leaves none of its events."
+    },
+    {
+      "id": "pipeline.nested-eventual-joins",
+      "kind": "contract",
+      "sections": [
+        "§11.1",
+        "§11.4"
+      ],
+      "problems": [
+        "P15"
+      ],
+      "summary": "A command a saga dispatches from inside a strong command's publishAll, routed to the EventualConsistencyPipeline, joins the active unit of work: its pipeline does not begin, commit or roll back one, its events and mark commit with the outer command's writes, and an outer rollback leaves neither in the store."
     },
     {
       "id": "pipeline.nested-conflict-reruns-outer",
@@ -835,6 +997,15 @@
       "summary": "An event the saga type has no handler for is ignored by a stored saga, RUNNING or COMPENSATING, even one just started whose currentStep is null: handle returns [], no command is dispatched, the saga is not saved, and the event is marked and acked. With no saga stored the same event throws SagaNotStartedError."
     },
     {
+      "id": "saga.handler-priority",
+      "kind": "contract",
+      "sections": [
+        "§13.1"
+      ],
+      "problems": [],
+      "summary": "When an event matches handlers of two kinds for a RUNNING saga, only the higher kind runs, by the priority completedWhen > compensateWhen > continueWhen > startsWhen."
+    },
+    {
       "id": "saga.early-event-retryable",
       "kind": "contract",
       "sections": [
@@ -845,6 +1016,17 @@
         "P9"
       ],
       "summary": "An event whose step is after currentStep + 1 throws SAGA_EVENT_EARLY (retryable, with sagaType, sagaId, eventStep, currentStep), writes nothing and leaves no mark."
+    },
+    {
+      "id": "saga.early-event-boundaries",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [
+        "P9"
+      ],
+      "summary": "With steps \"reserve\", \"debit\", \"credit\", an event is early only when n > c + 1: an event at n = c + 1 (\"reserve\" with currentStep null, \"debit\" with \"reserve\"), at n = c or n < c, and a SagaTimeout, which has no step, with currentStep null, are handled as usual, with no SagaEventEarlyError."
     },
     {
       "id": "saga.early-event-window",
@@ -896,6 +1078,15 @@
       "summary": "When another run marked the event first, the mark's key rejects the write, nothing is saved, and the event is acked as a repeat."
     },
     {
+      "id": "saga.dispatch-failure-saves-nothing",
+      "kind": "contract",
+      "sections": [
+        "§13.3"
+      ],
+      "problems": [],
+      "summary": "Outside a unit of work, when the dispatch of a continueWhen or completedWhen event's commands fails, the saga is not saved and keeps its version, the event is not marked, the error goes up so the event is not acked, and the next delivery handles it with the saga as it was."
+    },
+    {
       "id": "saga.conflict-reloads",
       "kind": "contract",
       "sections": [
@@ -906,6 +1097,18 @@
         "P2"
       ],
       "summary": "A save conflict outside a unit of work reloads the saga and handles the event again; the resent commands are duplicates."
+    },
+    {
+      "id": "saga.conflict-retries-exhausted",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§16.2"
+      ],
+      "problems": [
+        "P1"
+      ],
+      "summary": "Outside a unit of work, when every save of the saga conflicts, the handler reloads and handles the event again up to the default 3 retries; after the last the OptimisticConcurrencyError goes up, and the event is neither marked nor acked, so the queue delivers it again."
     },
     {
       "id": "saga.ends-in-the-save",
@@ -1022,6 +1225,19 @@
         "P18"
       ],
       "summary": "An event still early inside a unit of work fails the command, and the outermost withRetry doesn't retry it."
+    },
+    {
+      "id": "saga.strong-conflict-reruns-outer",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§11.1",
+        "§11.5"
+      ],
+      "problems": [
+        "P16"
+      ],
+      "summary": "A conflict on a saga's versioned save in a strong command's unit of work is not retried in place: the saga handler's withRetry runs once and rethrows it, and the outermost withRetry rolls the whole attempt back and runs it again from the idempotency check, loading the saga as now stored."
     },
     {
       "id": "saga.rebuild-dispatches-nothing",
@@ -1212,6 +1428,26 @@
       "summary": "Catch-up resolves lastSeen to its position and handles the events after it in position order; lastSeen = null starts at the first position."
     },
     {
+      "id": "catch-up.has-more",
+      "kind": "contract",
+      "sections": [
+        "§18.3",
+        "§20.1"
+      ],
+      "problems": [],
+      "summary": "With batchSize 10 and 25 events after a subscription's cursor, catchUp(name) called until hasMore is false handles 10, 10 and 5 events, returning hasMore true, true and false."
+    },
+    {
+      "id": "catch-up.stream-subscription",
+      "kind": "contract",
+      "sections": [
+        "§18.1",
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "A subscription whose streamId is a per-aggregate stream (\"BankAccount-acc-001\") or a category (\"BankAccount\") is read with loadStreamAfterEvent(streamId, lastSeen, batchSize), and only that stream's events after lastSeen are handed to the handler."
+    },
+    {
       "id": "catch-up.advance-forward-only",
       "kind": "contract",
       "sections": [
@@ -1219,6 +1455,15 @@
       ],
       "problems": [],
       "summary": "advance never moves a cursor back by position."
+    },
+    {
+      "id": "catch-up.subscription-manager",
+      "kind": "contract",
+      "sections": [
+        "§18.2"
+      ],
+      "problems": [],
+      "summary": "ensureAllSubscriptions creates a cursor, with lastSeen null, for each registered subscription that has none and leaves the others unchanged; isCaughtUp is false while events remain after a cursor and true once none do; areAllCaughtUp is true only when every subscription is; getLagReport has an entry per subscription; reset(name) deletes the cursor and creates it again with lastSeen null."
     },
     {
       "id": "catch-up.retryable-stops",
@@ -1260,6 +1505,26 @@
         "P19"
       ],
       "summary": "An early saga event past its window is dead-lettered and the cursor moves past it."
+    },
+    {
+      "id": "catch-up.backpressure-budgets",
+      "kind": "contract",
+      "sections": [
+        "§18.4"
+      ],
+      "problems": [],
+      "summary": "The BackpressureController's maxDurationMs defaults to 25000 and maxEventsPerRun to 10000; a run stops at maxEventsPerRun events, at maxPassesPerSubscription batches of one subscription, and reads no further batch once maxDurationMs has passed, leaving the rest for the next run; it waits the throttle delay between two batches."
+    },
+    {
+      "id": "catch-up.overlapping-runs",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2",
+        "§14.2",
+        "§18.3"
+      ],
+      "problems": [],
+      "summary": "Two CronDispatcher runs that overlap on one subscription stay correct through processed_events: each event is finished on its saga once, since a run that finds the event marked, or whose mark the key rejects, treats it as a repeat, and the cursor ends at the last event, never moved back."
     },
     {
       "id": "queue-consumer.retry-or-dead-letter",

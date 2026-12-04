@@ -55,6 +55,64 @@ Feature: Command pipeline
       | the attempt rolls back                       | the held events are dropped and nothing is enqueued |
       | the attempt's mark loses the race on its key | the held events are dropped and nothing is enqueued |
 
+  @pipeline.eventual-handlers-outside-unit
+  Scenario: In eventual mode projections and sagas run later, in the queue consumer
+    Given a command routed to the EventualConsistencyPipeline
+    And a projection and a saga on the queue consumer's InMemoryEventBus
+    And the projection throws for the command's event
+    When the command is dispatched
+    Then its unit of work holds only the append of the events and the processed_commands mark
+    And no projection or saga runs while the command is dispatched
+    And the events and the mark are committed
+    And when the queue consumer handles the event later, the projection throws
+    But the command's events and mark stay stored
+
+  @pipeline.eventual-lost-enqueue-caught-up
+  Scenario Outline: Events whose enqueue was lost are caught up by the CronDispatcher
+    Given a command routed to the EventualConsistencyPipeline, whose unit of work commits
+    And <what goes wrong>, so none of its events is enqueued
+    And a subscription whose cursor is before the command's events
+    When the CronDispatcher runs
+    Then it reads the command's events from the store and hands each to the subscription's handler
+    And the subscription's cursor advances past them
+
+    Examples:
+      | what goes wrong                                      |
+      | the enqueue after the commit fails                   |
+      | the run dies after the commit and before the enqueue |
+
+  # --- Choosing the pipeline (§11.3, §15.3) ----------------------------------
+
+  @pipeline.per-command-override
+  Scenario Outline: A command's override, or else the default, picks its pipeline
+    Given the app's default consistency is <default>
+    And OpenAccount is registered with <option>
+    When an OpenAccount command is dispatched
+    Then Framework.dispatch routes it to the <pipeline>
+
+    Examples:
+      | default  | option                      | pipeline                    |
+      | eventual | { consistency: 'strong' }   | StrongConsistencyPipeline   |
+      | strong   | { consistency: 'eventual' } | EventualConsistencyPipeline |
+      | eventual | no consistency option       | EventualConsistencyPipeline |
+      | strong   | no consistency option       | StrongConsistencyPipeline   |
+
+  # --- Execution context (§5.5) ----------------------------------------------
+
+  @pipeline.context-cleared
+  Scenario Outline: The pipeline clears the ExecutionContext after the handler
+    Given a command with correlationId C, routed to the <pipeline>
+    And no ExecutionContext is set
+    When the command is dispatched
+    Then its handler sees an ExecutionContext with correlationId C and causationId the command's id
+    And the ExecutionContext is cleared after the handler returns
+    And after dispatch returns no correlationId or causationId is set
+
+    Examples:
+      | pipeline                    |
+      | StrongConsistencyPipeline   |
+      | EventualConsistencyPipeline |
+
   # --- Repeats (§14.1) -------------------------------------------------------
 
   @pipeline.mark-race-is-duplicate
@@ -103,6 +161,28 @@ Feature: Command pipeline
       | domain        |
       | configuration |
 
+  @pipeline.retry-exhausted-rethrows
+  Scenario: The conflict goes up after the last retry
+    Given a command whose save throws OptimisticConcurrencyError on every attempt
+    And the ConcurrencyChecker has its default of 3 retries
+    When the command is dispatched
+    Then the command runs 4 times: the first attempt and 3 retries
+    And after the last retry the OptimisticConcurrencyError goes up to the caller
+    And none of the command's events and no processed_commands mark are stored
+
+  @pipeline.compute-delay
+  Scenario Outline: computeDelay backs off exponentially, up to maxMs, with ±10% jitter
+    Given a ConcurrencyChecker with initialMs 10, multiplier 2 and maxMs 30
+    When computeDelay(<attempt>) is called
+    Then it returns between <low> and <high> milliseconds, that is <without jitter> ±10%
+
+    Examples:
+      | attempt | without jitter | low | high |
+      | 0       | 10             | 9   | 11   |
+      | 1       | 20             | 18  | 22   |
+      | 2       | 30, not 40     | 27  | 33   |
+      | 5       | 30, not 320    | 27  | 33   |
+
   # --- Nested commands (P15, P16, P17) ---------------------------------------
 
   @pipeline.nested-joins-unit-of-work
@@ -112,6 +192,14 @@ Feature: Command pipeline
     Then the nested command's pipeline does not begin, commit or roll back a unit of work
     And the nested command's events and mark commit with the outer command's writes
     But when the outer attempt rolls back, none of the nested command's events are in the store
+
+  @pipeline.nested-eventual-joins
+  Scenario: A nested command routed to the eventual pipeline joins the active unit of work too
+    Given a strong command whose saga dispatches, from inside publishAll, a command routed to the EventualConsistencyPipeline
+    When the outer command is dispatched
+    Then the nested command's EventualConsistencyPipeline does not begin, commit or roll back a unit of work
+    And the nested command's events and processed_commands mark commit with the outer command's writes
+    But when the outer attempt rolls back, neither the nested command's events nor its mark are in the store
 
   @pipeline.nested-conflict-reruns-outer
   Scenario: A conflict in a nested command reruns the whole attempt

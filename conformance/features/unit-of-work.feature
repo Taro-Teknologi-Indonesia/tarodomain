@@ -27,6 +27,19 @@ Feature: Unit of work
     When rollback is called
     Then none of the writes is kept
 
+  @unit-of-work.execute
+  Scenario Outline: execute begins, runs the work and commits, or rolls back and rethrows
+    Given no unit of work is active
+    When execute is called with work that <work>
+    Then isActive is true while the work runs
+    And <result>
+    And isActive is false afterwards
+
+    Examples:
+      | work                                | result                                                  |
+      | collects writes and returns 42      | the writes are committed and execute returns 42         |
+      | collects writes and throws an error | the writes are discarded and execute rethrows the error |
+
   @unit-of-work.nested-begin-joins
   Scenario Outline: A nested begin joins the active unit of work
     Given a unit of work is active

@@ -102,6 +102,19 @@ Feature: Saga event handler
       | a COMPENSATING saga                                    | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
       | no saga stored for X's saga ID                         | it throws SagaNotStartedError (SAGA_NOT_STARTED)                                              |
 
+  @saga.handler-priority
+  Scenario Outline: When an event matches handlers of two kinds, the higher kind runs
+    Given a saga type with both a <higher> and a <lower> handler for event X
+    And a RUNNING saga of that type, for which X reports on the step after its currentStep
+    When the saga handler handles X
+    Then only the <higher> handler runs
+
+    Examples:
+      | higher         | lower          |
+      | completedWhen  | compensateWhen |
+      | compensateWhen | continueWhen   |
+      | continueWhen   | startsWhen     |
+
   # --- Early events (§13.3) ---------------------------------------------------
 
   @saga.early-event-retryable
@@ -112,6 +125,22 @@ Feature: Saga event handler
     Then it throws SagaEventEarlyError with code SAGA_EVENT_EARLY, retryable
     And the error's context has the sagaType, the sagaId, eventStep "credit" and currentStep "reserve"
     And nothing is written and the event is not marked
+
+  @saga.early-event-boundaries
+  Scenario Outline: Only an event more than one step ahead of currentStep is early
+    Given a saga type whose steps are "reserve", "debit", "credit"
+    And a RUNNING saga of that type whose currentStep is <currentStep>
+    When <event> is handled
+    Then it is not early (<why>): no SagaEventEarlyError is thrown
+    And the event is handled as usual
+
+    Examples:
+      | currentStep | event                                  | why       |
+      | null        | an event that stepOf maps to "reserve" | n = c + 1 |
+      | "reserve"   | an event that stepOf maps to "debit"   | n = c + 1 |
+      | "debit"     | an event that stepOf maps to "debit"   | n = c     |
+      | "debit"     | an event that stepOf maps to "reserve" | n < c     |
+      | null        | a SagaTimeout                          | no step   |
 
   @saga.early-event-window
   Scenario: An early event past its earlyEventWindow is dead-lettered
@@ -140,6 +169,21 @@ Feature: Saga event handler
     And nothing is saved
     And the event is acked as a repeat, without being handled again
 
+  @saga.dispatch-failure-saves-nothing
+  Scenario Outline: Outside a unit of work a failed dispatch saves nothing
+    Given a RUNNING saga stored at version 3, handled outside a unit of work
+    And a <handler> event whose commands' dispatch fails
+    When the saga handler handles the event
+    Then the saga is not saved and stays at version 3
+    And the event is not marked
+    And the error goes up, so the event is not acked
+    And the next delivery handles the event with the saga as it was before
+
+    Examples:
+      | handler       |
+      | continueWhen  |
+      | completedWhen |
+
   @saga.conflict-reloads
   Scenario: A save conflict outside a unit of work reloads the saga and handles the event again
     Given a RUNNING saga handled outside a unit of work
@@ -148,6 +192,15 @@ Feature: Saga event handler
     Then the save throws OptimisticConcurrencyError
     And the handler reloads the saga, with the other run's change, and handles the event again
     And the commands it dispatches again have the IDs of those it sent before, so they are dropped as duplicates
+
+  @saga.conflict-retries-exhausted
+  Scenario: When the conflict retries run out the error goes up and the event is not acked
+    Given a RUNNING saga handled outside a unit of work
+    And another run saves the saga each time after this run loads it, so every save conflicts
+    When the saga handler handles an event
+    Then it reloads the saga and handles the event again, up to the default 3 retries
+    And after the last retry the OptimisticConcurrencyError goes up
+    And the event is not marked and not acked, so the queue delivers it again
 
   @saga.ends-in-the-save
   Scenario Outline: Ending a saga is written by its versioned save
@@ -241,6 +294,16 @@ Feature: Saga event handler
     Then it throws SagaEventEarlyError
     And the outermost withRetry doesn't retry it, since it retries only OptimisticConcurrencyError
     And the command fails
+
+  @saga.strong-conflict-reruns-outer
+  Scenario: A saga save conflict inside a strong command reruns the whole attempt
+    Given a strong command whose publishAll runs a saga handler in the command's unit of work
+    And the saga's versioned save throws OptimisticConcurrencyError, since another run saved the saga
+    When the command is dispatched
+    Then the saga handler does not reload the saga in place: its withRetry runs once and rethrows the conflict unchanged
+    And the outermost withRetry, which began the unit of work, rolls the whole attempt back
+    And it runs the attempt again from the idempotency check
+    And in the rerun the saga handler loads the saga as now stored, with the other run's save
 
   # --- Rebuilding a saga (§20.2) ----------------------------------------------
 
