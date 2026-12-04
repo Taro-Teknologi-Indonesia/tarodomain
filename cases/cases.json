@@ -240,6 +240,18 @@
       "summary": "Saving a snapshot for the same (sourceUuid, sourceVersion) twice keeps one row."
     },
     {
+      "id": "snapshot-store.type-in-key",
+      "kind": "contract",
+      "sections": [
+        "§8.1",
+        "§8.2"
+      ],
+      "problems": [
+        "Schema"
+      ],
+      "summary": "Two aggregate types that share a sourceUuid keep separate snapshots at the same version: saving one doesn't replace the other, and loadLatest, count and deleteBefore for one type see only its own."
+    },
+    {
       "id": "snapshot-store.load-latest-and-at-version",
       "kind": "contract",
       "sections": [
@@ -436,6 +448,15 @@
       "summary": "An entry written after another is deleted never gets the deleted entry's id."
     },
     {
+      "id": "dead-letters.on-failure",
+      "kind": "contract",
+      "sections": [
+        "§21.2"
+      ],
+      "problems": [],
+      "summary": "DeadLetterWriter.onFailure returns retry or dead-lettered by §21.2's four rules (non-retryable, SAGA_EVENT_EARLY, retryable below maxDeliveries, retryable at it; maxDeliveries defaults to 5), and the dead letter it writes holds the handler name, the event's ID and type, the event as payload, the error's code and message, and attempts = deliveries."
+    },
+    {
       "id": "dead-letters.replay",
       "kind": "contract",
       "sections": [
@@ -580,6 +601,7 @@
       "id": "pipeline.mark-race-is-duplicate",
       "kind": "contract",
       "sections": [
+        "§11.1",
         "§11.2",
         "§14.1"
       ],
@@ -587,7 +609,7 @@
         "P3",
         "P5"
       ],
-      "summary": "Two runs of one command that both pass the check: one commits; the other's mark hits the key, it appends nothing, and it answers duplicate with the first run's result."
+      "summary": "In either pipeline, two runs of one command that both pass the check: one commits; the other's mark hits the key, its whole unit of work rolls back (events, projections, sagas, nested commands), it isn't retried, and it answers duplicate with the first run's result."
     },
     {
       "id": "pipeline.repeat-answers-duplicate",
@@ -670,6 +692,15 @@
       "summary": "build() fails with SAGA_STEPS_UNDECLARED, naming the saga type and events, when a saga type has no steps, an event of a continueWhen, compensateWhen or completedWhen handler has no step in stepOf, or stepOf names a step not in steps. The starting event and SagaTimeout need none."
     },
     {
+      "id": "validation.all-issues-one-error",
+      "kind": "contract",
+      "sections": [
+        "§29.1"
+      ],
+      "problems": [],
+      "summary": "build() checks everything, then throws one error listing every issue with its own code and the registration it is about. The error's code is the issues' code when they share one (SAGA_STEPS_UNDECLARED for saga-steps faults alone), otherwise INVALID_CONFIGURATION."
+    },
+    {
       "id": "saga.starts-with-version-1",
       "kind": "contract",
       "sections": [
@@ -694,7 +725,16 @@
         "§13.2"
       ],
       "problems": [],
-      "summary": "Every transition of §13.2's table, including SagaNotStartedError, SagaAlreadyStartedError and SagaAlreadyCompletedError."
+      "summary": "Every transition of §13.2's table, including SagaNotStartedError, SagaAlreadyStartedError (RUNNING or COMPENSATING + startsWhen) and SagaAlreadyCompletedError."
+    },
+    {
+      "id": "saga.unhandled-event-ignored",
+      "kind": "contract",
+      "sections": [
+        "§13.1"
+      ],
+      "problems": [],
+      "summary": "An event the saga type has no handler for is ignored by a stored saga, RUNNING or COMPENSATING, even one just started whose currentStep is null: handle returns [], no command is dispatched, the saga is not saved, and the event is marked and acked. With no saga stored the same event throws SagaNotStartedError."
     },
     {
       "id": "saga.early-event-retryable",
@@ -1052,16 +1092,27 @@
         "§18.3"
       ],
       "problems": [],
-      "summary": "A retryable error stops that subscription's pass at the event, for the next run."
+      "summary": "A retryable error stops that subscription's pass at the event, for the next run, and the cursor records the event in failedEventId with failedAttempts 1."
     },
     {
-      "id": "catch-up.non-retryable-skips",
+      "id": "catch-up.non-retryable-dead-lettered",
       "kind": "contract",
       "sections": [
-        "§18.3"
+        "§18.3",
+        "§21.2"
       ],
       "problems": [],
-      "summary": "A non-retryable error skips the event and advances the cursor."
+      "summary": "A non-retryable error dead-letters the event and advances the cursor past it; the pass goes on. It is never skipped without a dead letter."
+    },
+    {
+      "id": "catch-up.failure-counted",
+      "kind": "contract",
+      "sections": [
+        "§18.3",
+        "§21.2"
+      ],
+      "problems": [],
+      "summary": "Each run that fails on the same event adds 1 to failedAttempts; the run whose failure reaches maxDeliveries dead-letters the event, advances past it and clears failedEventId and failedAttempts, as a successful event does."
     },
     {
       "id": "catch-up.moves-past-dead-lettered-early",
@@ -1083,7 +1134,7 @@
         "§21.2"
       ],
       "problems": [],
-      "summary": "A retryable failure leaves the message for redelivery; a non-retryable one is dead-lettered and acked."
+      "summary": "A handled message is acked. On a failure the DeadLetterWriter decides with message.attempts: a retryable error below maxDeliveries calls message.retry with retryDelaySeconds and doesn't ack; a non-retryable error, or a retryable one on the maxDeliveries-th attempt, is dead-lettered and acked; SAGA_EVENT_EARLY is retried whatever the attempts. A message is never left neither acked nor retried."
     },
     {
       "id": "wake-up-bus.one-message-per-correlation",
@@ -1101,10 +1152,11 @@
       "id": "wake-up-bus.worker-loads-by-id",
       "kind": "contract",
       "sections": [
-        "§24.4.3"
+        "§24.4.3",
+        "§21.2"
       ],
       "problems": [],
-      "summary": "The worker loads a WakeUp's events by ID and dispatches them; on a retryable error it leaves the message.",
+      "summary": "The worker loads a WakeUp's events by ID and dispatches them, then deletes the message. On a failure the DeadLetterWriter decides with ApproximateReceiveCount: retry leaves the message; dead-lettered (non-retryable, or retryable at maxDeliveries) deletes it.",
       "only": [
         "wake-up-bus"
       ]

@@ -28,6 +28,8 @@ Feature: Wake-up bus
     And <what happens to the message>
 
     Examples:
-      | how it goes              | what happens to the message                           |
-      | succeeds                 | it deletes the message                                |
-      | throws a retryable error | it leaves the message, for the queue to deliver again |
+      | how it goes                                                              | what happens to the message                                     |
+      | succeeds                                                                 | it deletes the message                                          |
+      | throws a retryable error, with ApproximateReceiveCount 1                 | it leaves the message, for the queue to deliver again           |
+      | throws a non-retryable error                                             | it writes a dead letter for the event and deletes the message   |
+      | throws a retryable error, with ApproximateReceiveCount 5 = maxDeliveries | it writes a dead letter with attempts 5 and deletes the message |

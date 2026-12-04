@@ -325,11 +325,11 @@ Files: README.md (§8.2, §10.5, §13.1, §13.2, §14.1, §18.3, §21.2, §21.3,
 [x] §29.1: build() throws one error listing every issue with its own code; the error's code is theirs when they share one, else INVALID_CONFIGURATION
 [x] §14.1: in strong mode the mark is a plain insert too; losing the race on its key rolls the whole unit back and answers duplicate with the first run's result, not retried
 Step S6.2 · Cases for S6.1, and the wrong scenario
-Files: cases/cases.json, conformance/features/*.feature
-[ ] queue-consumer.retry-or-dead-letter: the retryable row calls message.retry with a delay (it said "not acked", which loses the message on Cloudflare Queues); a succeeds row; a row at maxDeliveries
-[ ] dead-letters.on-failure (outline over the four rules), catch-up.failure-counted (stop, count, dead-letter at maxDeliveries and advance, clear on success), wake-up-bus.worker-loads-by-id gains non-retryable and maxDeliveries rows
-[ ] saga.unhandled-event-ignored (a just-started saga with currentStep null), saga.state-machine gains COMPENSATING + startsWhen
-[ ] snapshot-store.type-in-key, validation.all-issues-one-error, command-idempotency.strong-lost-race
+Files: cases/cases.json, conformance/features/*.feature (new: validation)
+[x] queue-consumer.retry-or-dead-letter: the retryable row calls message.retry with a delay (it said "not acked", which loses the message on Cloudflare Queues); a succeeds row; a row at maxDeliveries
+[x] dead-letters.on-failure (outline over the four rules), catch-up.failure-counted (stop, count, dead-letter at maxDeliveries and advance, clear on success), wake-up-bus.worker-loads-by-id gains non-retryable and maxDeliveries rows. catch-up.non-retryable-skips becomes catch-up.non-retryable-dead-lettered, and catch-up.retryable-stops records the failure on the cursor
+[x] saga.unhandled-event-ignored (a just-started saga with currentStep null, a later one, a COMPENSATING one, and no saga stored), saga.state-machine gains COMPENSATING + startsWhen
+[x] snapshot-store.type-in-key, validation.all-issues-one-error (new validation.feature). The strong race extends pipeline.mark-race-is-duplicate into an outline over both pipelines instead of a new case. python3 cases/check.py passes (138 cases), and npm run check parses every feature
 Step S6.3 · Cases: §1–§10
 Files: cases/cases.json, conformance/features/*.feature (new: value-object, aggregate-id, aggregate)
 [ ] Envelope defaults, names and versions, freezing, serialization and rehydrate, command names and SerializedCommand; ExecutionContext ID validation; the upper-case eventId and late-step name inputs of the ID vectors
@@ -343,7 +343,7 @@ Step S6.4 · Cases: §11–§18
 Files: cases/cases.json, conformance/features/*.feature (new: projection)
 [ ] Pipelines: eventual handlers outside the unit of work, per-command consistency override, a strong saga-save conflict reruns the outer command, a nested eventual command joins, a lost enqueue caught up, context cleared, retries exhausted rethrow, computeDelay cap and jitter, UnitOfWork.execute
 [ ] Projections: handle marks once and skips repeats, unknown events marked, shard instances; processed_events deleteOld, count by handler, another instance is another mark
-[ ] Sagas: handler priority, dispatch failure saves nothing, early-event boundaries (n = c + 1, n ≤ c, no step), conflict retries exhausted, a pop-save conflict in timeout compensation not retried
+[ ] Sagas: handler priority (saga.unhandled-event-ignored is done in S6.2), dispatch failure saves nothing, early-event boundaries (n = c + 1, n ≤ c, no step), conflict retries exhausted, a pop-save conflict in timeout compensation not retried
 [ ] Idempotency: expired command runs again, getProcessedAt, count, list; state repository publishes events
 [ ] Catch-up: SubscriptionManager (ensure, reset, isCaughtUp false, areAllCaughtUp, lag report), hasMore, backpressure budgets, a stream subscription read with loadStreamAfterEvent
 Step S6.5 · Cases: §19–§29

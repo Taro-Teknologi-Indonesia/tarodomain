@@ -28,6 +28,21 @@ Feature: Dead letters
 
   # --- Replay ----------------------------------------------------------------
 
+  @dead-letters.on-failure
+  Scenario Outline: onFailure decides between retrying and dead-lettering
+    Given maxDeliveries is 5
+    And a handler that failed on an event with <error>, for the <deliveries>th time
+    When DeadLetterWriter.onFailure is called
+    Then it returns <decision>
+    And <dead letter>
+
+    Examples:
+      | error                 | deliveries | decision      | dead letter                                                                                                                       |
+      | a non-retryable error | 1          | dead-lettered | a dead letter holds the handler name, the event's ID and type, the event as payload, the error's code and message, and attempts 1 |
+      | SAGA_EVENT_EARLY      | 9          | retry         | no dead letter is written                                                                                                         |
+      | a retryable error     | 4          | retry         | no dead letter is written                                                                                                         |
+      | a retryable error     | 5          | dead-lettered | a dead letter holds the handler name, the event's ID and type, the event as payload, the error's code and message, and attempts 5 |
+
   @dead-letters.replay
   Scenario Outline: Replaying an entry hands its event to the named handler
     Given a dead letter for an event and a handler

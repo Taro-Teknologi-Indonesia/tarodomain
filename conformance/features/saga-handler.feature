@@ -81,11 +81,26 @@ Feature: Saga event handler
       | COMPENSATING | a continueWhen event   | the saga stays COMPENSATING: the late step is held           |
       | COMPENSATING | a compensateWhen event | the saga stays COMPENSATING                                  |
       | COMPENSATING | a completedWhen event  | the saga stays COMPENSATING: the late step is held           |
+      | COMPENSATING | a startsWhen event     | it throws SagaAlreadyStartedError (SAGA_ALREADY_STARTED)     |
       | COMPLETED    | any event              | it throws SagaAlreadyCompletedError (SAGA_ALREADY_COMPLETED) |
       | FAILED       | a continueWhen event   | the saga stays FAILED: the late step is undone               |
       | FAILED       | a completedWhen event  | the saga stays FAILED: the late step is undone               |
       | FAILED       | a startsWhen event     | it throws SagaAlreadyCompletedError (SAGA_ALREADY_COMPLETED) |
       | FAILED       | a compensateWhen event | it throws SagaAlreadyCompletedError (SAGA_ALREADY_COMPLETED) |
+
+  @saga.unhandled-event-ignored
+  Scenario Outline: An event no handler takes is ignored by a stored saga
+    Given a saga type with no handler for event X
+    And <saga>
+    When the saga handler handles X
+    Then <outcome>
+
+    Examples:
+      | saga                                                   | outcome                                                                                       |
+      | a RUNNING saga just started, whose currentStep is null | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
+      | a RUNNING saga whose currentStep is "debit"            | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
+      | a COMPENSATING saga                                    | handle returns [], no command is dispatched, the saga is not saved, and X is marked and acked |
+      | no saga stored for X's saga ID                         | it throws SagaNotStartedError (SAGA_NOT_STARTED)                                              |
 
   # --- Early events (§13.3) ---------------------------------------------------
 

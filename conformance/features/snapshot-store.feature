@@ -14,6 +14,15 @@ Feature: Snapshot store
     When a snapshot for the same sourceUuid and sourceVersion is saved again
     Then count returns 1
 
+  @snapshot-store.type-in-key
+  Scenario: Two aggregate types that share a UUID keep separate snapshots
+    Given a snapshot of type "Account" for sourceUuid U at sourceVersion 5
+    When a snapshot of type "Profile" for sourceUuid U at sourceVersion 5 is saved
+    Then loadLatest for U and "Account" returns the Account snapshot
+    And loadLatest for U and "Profile" returns the Profile snapshot
+    And count for U and "Account" returns 1
+    And deleteBefore for U, "Profile" and version 6 leaves the Account snapshot
+
   @snapshot-store.load-latest-and-at-version
   Scenario: loadLatest returns the highest version and loadAtVersion the one asked for
     Given snapshots for a sourceUuid at versions 5 and 10

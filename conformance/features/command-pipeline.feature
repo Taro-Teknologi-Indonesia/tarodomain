@@ -58,14 +58,20 @@ Feature: Command pipeline
   # --- Repeats (§14.1) -------------------------------------------------------
 
   @pipeline.mark-race-is-duplicate
-  Scenario: Two runs of one command that both pass the check commit once
-    Given a command routed to the EventualConsistencyPipeline
-    And two runs of the command that both pass the idempotency check
+  Scenario Outline: Two runs of one command that both pass the check commit once
+    Given a command routed to the <pipeline>
+    And two runs of the command that both pass the idempotency check, appending to different streams
     When both runs reach the commit
     Then one run commits its events and its processed_commands mark
     And the other run's mark is rejected by the primary key of processed_commands
-    And that run appends nothing
+    And that run's whole unit of work rolls back: <rolled back>
+    And it is not retried
     And it answers status "duplicate" with the first run's commandId and events
+
+    Examples:
+      | pipeline                    | rolled back                                                   |
+      | EventualConsistencyPipeline | it appends nothing                                            |
+      | StrongConsistencyPipeline   | its events, projection writes, saga saves and nested commands |
 
   @pipeline.repeat-answers-duplicate
   Scenario: Dispatching a processed command ID again answers duplicate

@@ -35,16 +35,30 @@ Feature: Catch-up subscription
     When the CronDispatcher runs
     Then the pass of that subscription stops at that event
     And the cursor stays on the event before it
+    And the cursor's failedEventId is that event and its failedAttempts is 1
     And the next run handles that event again
 
-  @catch-up.non-retryable-skips
-  Scenario: A non-retryable error skips the event
+  @catch-up.non-retryable-dead-lettered
+  Scenario: A non-retryable error dead-letters the event
     Given a subscription with events after its cursor
     And handling one of them throws a non-retryable error
     When the CronDispatcher runs
-    Then the event is skipped
+    Then a dead letter is written for the event, with the handler's name and attempts 1
     And the cursor advances past it
     And the pass goes on with the next event
+
+  @catch-up.failure-counted
+  Scenario Outline: Runs that fail on one event are counted until it is dead-lettered
+    Given maxDeliveries is 5
+    And a subscription whose cursor has failedEventId E and failedAttempts <before>
+    When the CronDispatcher runs and handling <event> <how it goes>
+    Then <what happens>
+
+    Examples:
+      | before | event             | how it goes              | what happens                                                                                                      |
+      | 1      | E                 | throws a retryable error | the pass stops at E, and failedAttempts is 2                                                                      |
+      | 4      | E                 | throws a retryable error | E is dead-lettered with attempts 5, the cursor advances past it, and failedEventId and failedAttempts are cleared |
+      | 3      | E                 | succeeds                 | the cursor advances past E, and failedEventId and failedAttempts are cleared                                      |
 
   @catch-up.moves-past-dead-lettered-early
   Scenario: An early saga event past its window does not hold up the subscription
