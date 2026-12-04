@@ -1333,8 +1333,8 @@ Default: 3 retries, 100ms → 200ms → 400ms, ±10% jitter.
 **Infrastructure (18 codes):**
 `EVENT_STORE_ERROR`, `EVENT_APPEND_FAILED`, `EVENT_LOAD_FAILED`, `STREAM_NOT_FOUND`, `SNAPSHOT_STORE_ERROR`, `SNAPSHOT_LOAD_FAILED`, `SNAPSHOT_SAVE_FAILED`, `EVENT_BUS_ERROR`, `EVENT_PUBLISH_FAILED`, `EVENT_HANDLER_FAILED`, `SAGA_STORE_ERROR`, `PROJECTION_ERROR`, `PROJECTION_HANDLER_FAILED`, `PROJECTION_IDEMPOTENCY_VIOLATION`, `QUEUE_ERROR`, `SERIALIZATION_ERROR`, `OPERATION_TIMEOUT`, `DEAD_LETTER`.
 
-**Configuration (12 codes):**
-`SAGA_STEPS_UNDECLARED`, `MISSING_EVENT_HANDLER`, `UNKNOWN_EVENT_TYPE`, `DUPLICATE_EVENT_REGISTRATION`, `EVENT_VERSION_MISMATCH`, `COMMAND_HANDLER_NOT_REGISTERED`, `INVALID_CONFIGURATION`, `MISSING_DEPENDENCY`, `AGGREGATE_NOT_REGISTERED`, `PROJECTION_NOT_REGISTERED`, `SAGA_NOT_REGISTERED`, `CIRCULAR_DEPENDENCY`.
+**Configuration (13 codes):**
+`SAGA_STEPS_UNDECLARED`, `SCHEMA_MISMATCH`, `MISSING_EVENT_HANDLER`, `UNKNOWN_EVENT_TYPE`, `DUPLICATE_EVENT_REGISTRATION`, `EVENT_VERSION_MISMATCH`, `COMMAND_HANDLER_NOT_REGISTERED`, `INVALID_CONFIGURATION`, `MISSING_DEPENDENCY`, `AGGREGATE_NOT_REGISTERED`, `PROJECTION_NOT_REGISTERED`, `SAGA_NOT_REGISTERED`, `CIRCULAR_DEPENDENCY`.
 
 ### 22.3 FrameworkError Base
 
@@ -1404,7 +1404,7 @@ interface Provider:
   createDeadLetterStore() → DeadLetterStore
   createEventBus(config: { consistency, transport }) → EventBus
   createUnitOfWork() → UnitOfWork | null  // used in both modes (§11.4). Only the unmaintained DynamoDB provider returns null (Appendix A)
-  initialize?() → void  // migrations, table creation
+  initialize?() → void  // applies its adapter's migrations the database lacks (§27.4)
 ```
 
 ### 24.2 Implementations
@@ -1412,8 +1412,8 @@ interface Provider:
 | Provider | Event Store | Snapshot | Saga | Event Bus (eventual) | UnitOfWork | Init |
 |---|---|---|---|---|---|---|
 | LocalProvider | InMemory | InMemory | InMemory | InMemoryEventBus | InMemoryUnitOfWork | No-op |
-| CloudflareProvider (D1) | D1EventStoreAdapter | D1SnapshotStoreAdapter | D1SagaStoreAdapter | CloudflareQueueEventBus | D1UnitOfWork | `schema/d1/` migrations |
-| PostgresProvider | PostgresEventStoreAdapter | PostgresSnapshotStoreAdapter | PostgresSagaStoreAdapter | SqsWakeUpBus (§24.4.3) | PostgresUnitOfWork | `schema/postgres/` migrations |
+| CloudflareProvider (D1) | D1EventStoreAdapter | D1SnapshotStoreAdapter | D1SagaStoreAdapter | CloudflareQueueEventBus | D1UnitOfWork | Its adapter's migrations, at-insert (§27.3) |
+| PostgresProvider | PostgresEventStoreAdapter | PostgresSnapshotStoreAdapter | PostgresSagaStoreAdapter | SqsWakeUpBus (§24.4.3) | PostgresUnitOfWork | Its adapter's migrations, sequenced (§27.3) |
 
 The maintained providers are these three. DynamoDB and Lambda are in Appendix A, not maintained.
 
@@ -1422,22 +1422,22 @@ The maintained providers are these three. DynamoDB and Lambda are in Appendix A,
 - `appendToStream`: `db.batch([UPDATE streams SET version = ? WHERE stream_id = ? AND version = expected (INSERT for a new stream), INSERT events ...])`.
 - `loadStream`: `SELECT ... FROM events WHERE stream_id = ? AND stream_version > ? ORDER BY stream_version`.
 - `loadAll`: `SELECT ... WHERE position > ? ORDER BY position`, with the cursor's event ID resolved to its position (§18.1).
-- **Position** (P4): the `events` row's `INTEGER PRIMARY KEY AUTOINCREMENT` key. D1 has one writer: each batch runs and commits on its own, so a key is taken inside the batch that commits it, and key order is commit order.
+- **Position** (P4): the at-insert position model (§27.3). The `events` row's autonumber key, `INTEGER PRIMARY KEY AUTOINCREMENT` on D1, is the position. D1 has one writer: each batch runs and commits on its own, so a key is taken inside the batch that commits it, and key order is commit order.
 - Subscriptions: CRUD on `subscriptions` table.
 
 ### 24.4 PostgresProvider
 
-The provider for containers (§26.4), on PostgreSQL 16 or later. Its stores are tables in one database (schema in `schema/postgres/`), and its `UnitOfWork` is a database transaction, so both pipelines get one atomic write (§11.1, §11.2). Three parts have no counterpart on D1:
+The provider for containers (§26.4), on PostgreSQL 16 or later. Its stores are tables in one database, the tables of §27 under the sequenced position model (§27.3), and its `UnitOfWork` is a database transaction, so both pipelines get one atomic write (§11.1, §11.2). Three parts have no counterpart on D1:
 
 - the **Sequencer**, which gives events their positions (§24.4.1);
 - **leases** in `tarodomain_locks`, so that one replica at a time runs each background job (§24.4.2);
 - the **wake-up bus**, the eventual-mode event bus (§24.4.3).
 
-`initialize()` applies the migrations in `schema/postgres/`; the `migrate` role runs it (§26.4).
+`initialize()` applies the revisions its adapter's migrations have and the database lacks (§27.4); the `migrate` role runs it (§26.4).
 
 #### 24.4.1 Positions: the Sequencer
 
-PostgreSQL runs transactions side by side, and a sequence value is taken at insert, before the commit, so a `BIGSERIAL` key is not in commit order. Positions come from a **Sequencer** instead (P4):
+PostgreSQL runs transactions side by side, and a sequence value is taken at insert, before the commit, so a `BIGSERIAL` key is not in commit order. Positions come from a **Sequencer** instead (P4). This is the sequenced position model (§27.3), and any provider whose database has several writers works this way:
 
 1. An append inserts its events with `position = NULL`. Catch-up does not read them yet.
 2. The Sequencer, in one transaction, takes the `event-position` row of the `counters` table with `SELECT ... FOR UPDATE`, reads the committed events with `position IS NULL` in the order they were inserted, gives them the next positions from that counter, stores the new counter value, and commits.
@@ -1559,7 +1559,7 @@ One image runs every part of an application. Its **role** says which, from the `
 |---|---|---|
 | `api` | The HTTP server: `POST` command dispatch, with the same `x-request-id`, `x-command-id` and answer rules as §26.1, and `GET /health`. | Never |
 | `worker` | Long-polls the wake-up queue and dispatches events (§24.4.3). On intervals, under leases (§24.4.2): the Sequencer, the CronDispatcher and the saga timeout scheduler. Serves `GET /health`. | Never |
-| `migrate` | `provider.initialize()`: applies the migrations not yet in `schema_migrations`. | `0` when done, non-zero on failure |
+| `migrate` | `provider.initialize()`: applies the revisions its adapter's migrations have and the database lacks, recording each in `schema_revision` (§27.4). | `0` when done, non-zero on failure |
 
 ```
 class ContainerEntryPoint:
@@ -1576,49 +1576,73 @@ class ContainerEntryPoint:
 
 ## 27. Database Schema
 
-The tables are defined by the SQL files in [`schema/`](schema/README.md), one directory per dialect (`d1/`, `sqlite/`, `postgres/`), each applied in number order. [`schema/columns.json`](schema/columns.json) lists every column, key and index after the last file, and `schema/check.py` checks the files against it. This section summarizes them; where it and `schema/` differ, `schema/` is right.
+The tables are defined by [`schema/model.json`](schema/model.json), the same for every database. Each column has a **kind** (§27.2), not a database type; tables, columns, keys and indexes have the names given there, so every adapter's queries name the same things. Each provider's adapter owns the rest: a type of its database for each kind, its migrations, and its stores. [`schema/README.md`](schema/README.md) is the guide to writing an adapter. This section summarizes the model; where it and `model.json` differ, `model.json` is right.
 
-A released file never changes: a schema change is the next numbered file, in every directory (Schema).
+The SQL directories `schema/d1/`, `schema/sqlite/` and `schema/postgres/`, and `schema/columns.json`, are deprecated: they give these tables for those three databases, and stay until every port's adapters ship their own migrations.
 
-### 27.1 Tables (11 total)
+### 27.1 Tables (12 total)
 
-Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *0002* marks the ones `0002_saga_version_result.sql` adds.
+Every table's name starts with `tarodomain_` (`tarodomain_events`, `tarodomain_sagas` …); the rest of this spec drops the prefix. Columns are listed in order; *r2* marks the ones revision 2 adds. *at-insert* and *sequenced* are the position models (§27.3).
 
 | # | Table | Purpose | Columns | Primary key | Other keys and indexes |
 |---|---|---|---|---|---|
-| 1 | `events` | Append-only event log, with each event's stream and position | `seq` (SQLite, PostgreSQL), `position`, `event_id`, `stream_id`, `stream_category`, `stream_version`, `event_type`, `event_version`, `causation_id`, `correlation_id`, `command_causation_id`, `data`, `metadata`, `occurred_at` | D1: `position`. SQLite, PostgreSQL: `seq` | UNIQUE `event_id`; UNIQUE `(stream_id, stream_version)`; UNIQUE `position` (SQLite, PostgreSQL); index `(stream_category, position)`; index `(correlation_id, position)` on D1, `(correlation_id, seq)` elsewhere; index on `seq` WHERE `position IS NULL` (SQLite, PostgreSQL) |
+| 1 | `events` | Append-only event log, with each event's stream and position | `seq` (sequenced), `position`, `event_id`, `stream_id`, `stream_category`, `stream_version`, `event_type`, `event_version`, `causation_id`, `correlation_id`, `command_causation_id`, `data`, `metadata`, `occurred_at` | at-insert: `position`. sequenced: `seq` | UNIQUE `event_id`; UNIQUE `(stream_id, stream_version)`; UNIQUE `position` (sequenced); index `(stream_category, position)`; index `(correlation_id, position)` at-insert, `(correlation_id, seq)` sequenced; index on `seq` where `position` is null (sequenced) |
 | 2 | `streams` | Stream metadata | `stream_id`, `version`, `created_at`, `updated_at` | `stream_id` | |
 | 3 | `snapshots` | Aggregate state cache | `source_uuid`, `source_version`, `source_type`, `data`, `metadata`, `created_at` | `(source_uuid, source_version)` | |
 | 4 | `subscriptions` | Persistent cursor | `subscription_name`, `stream_id`, `last_seen`, `last_position`, `created_at`, `failed_event_id`, `failed_attempts` | `subscription_name` | |
 | 5 | `processed_events` | Projection/saga idempotency | `handler_name`, `handler_instance` (`''` for none), `event_id`, `processed_at` | `(handler_name, handler_instance, event_id)` | index `processed_at` |
-| 6 | `sagas` | Process manager state | `saga_type`, `saga_id`, `correlation_id`, `state`, `status`, `current_step`, `failure_reason`, `started_at`, `updated_at`, `completed_at`, `version` *0002*, `compensations` *0002* | `(saga_type, saga_id)` | index `correlation_id`; index `(status, updated_at)` |
-| 7 | `dead_letters` | Failed message quarantine | `id`, `handler_name`, `event_id`, `event_type`, `payload`, `error_code`, `error_message`, `attempts`, `created_at` | `id` (auto-numbered, never reused) | index `(event_id, handler_name)` |
-| 8 | `processed_commands` | Command deduplication | `command_id`, `command_type`, `handler_name`, `processed_at`, `result` *0002* | `command_id` | index `processed_at` |
-| 9 | `counters` | Named counters (SQLite, PostgreSQL) | `name`, `value` | `name` | |
+| 6 | `sagas` | Process manager state | `saga_type`, `saga_id`, `correlation_id`, `state`, `status`, `current_step`, `failure_reason`, `started_at`, `updated_at`, `completed_at`, `version` *r2*, `compensations` *r2* | `(saga_type, saga_id)` | index `correlation_id`; index `(status, updated_at)` |
+| 7 | `dead_letters` | Failed message quarantine | `id`, `handler_name`, `event_id`, `event_type`, `payload`, `error_code`, `error_message`, `attempts`, `created_at` | `id` (autonumber) | index `(event_id, handler_name)` |
+| 8 | `processed_commands` | Command deduplication | `command_id`, `command_type`, `handler_name`, `processed_at`, `result` *r2* | `command_id` | index `processed_at` |
+| 9 | `counters` | Named counters (sequenced) | `name`, `value` | `name` | |
 | 10 | `locks` | Leases for background jobs (§24.4.2) | `name`, `holder`, `expires_at` | `name` | |
-| 11 | `schema_migrations` | Which files of `schema/` a database has applied | the migration tool's | the migration tool's | |
+| 11 | `schema_revision` | Which revisions a database is at (revision 3, §27.4) | `revision`, `applied_at` | `revision` | |
+| 12 | `schema_migrations` | Which of its migrations the adapter's tool has applied | the migration tool's | the migration tool's | |
 
-- **`events`** holds the stream mapping too: `(stream_id, stream_version)` is unique, which is how a stale writer is caught (§7.3). There is no `stream_events` table. `position` is the event's place in commit order (§3.1, P4). On D1 it is the AUTOINCREMENT key, since D1 has one writer (§24.3). On SQLite and PostgreSQL `seq` is the insert-order key and `position` is NULL until the Sequencer gives it (§24.4.1); the partial index finds those rows.
-- **`counters`** has one row, `event-position`, the Sequencer's counter; `0002` adds it. D1 has no Sequencer and no `counters` table.
+- **`events`** holds the stream mapping too: `(stream_id, stream_version)` is unique, which is how a stale writer is caught (§7.3). There is no `stream_events` table. `position` is the event's place in commit order (§3.1, P4); §27.3 says how it is given.
+- **`counters`** has one row, `event-position`, the Sequencer's counter; revision 2 adds it. A store under the at-insert model has no Sequencer and no `counters` table.
 - **`locks.expires_at`** is epoch milliseconds, not a timestamp.
-- **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before `0002` gets version 1 and an empty stack. `current_step` is NOT NULL, so `''` stores a `currentStep` of null (§9.2), as `''` stores no `handler_instance`.
-- **`processed_commands.result`** is the first run's result as JSON (§14.1); NULL on marks written before `0002`.
-- **`schema_migrations`** is kept by the port's migration tool, under that tool's name and columns: Cloudflare's wrangler keeps `d1_migrations`, sqlx keeps `_sqlx_migrations`. One row per applied file. It is not in `schema/` or `columns.json`. A provider's `initialize()` applies the files it doesn't list (§24.4, §26.4).
+- **`sagas`**: `version` starts at 1 (§9.1); `compensations` is the stack as a JSON array of step names, `[]` when empty (§9.2). A saga saved before revision 2 gets version 1 and an empty stack. `current_step` is not nullable, so `''` stores a `currentStep` of null (§9.2), as `''` stores no `handler_instance`.
+- **`processed_commands.result`** is the first run's result as JSON (§14.1); null on marks written before revision 2.
+- **`schema_revision`** has one row per revision applied (§27.4).
+- **`schema_migrations`** is kept by the adapter's migration tool, under that tool's name and columns: Cloudflare's wrangler keeps `d1_migrations`, sqlx keeps `_sqlx_migrations`. It is not in `model.json`, and no other adapter reads it: `schema_revision` is what they read.
 
-### 27.2 Types per Dialect
+### 27.2 Kinds
 
-| Kind | Columns | D1 and SQLite | PostgreSQL | Serverpod |
-|---|---|---|---|---|
-| UUID | `event_id`, `causation_id`, `correlation_id`, `command_causation_id`, `saga_id`, `source_uuid`, `command_id`, `last_seen`, `failed_event_id`, and `processed_events.event_id`, `dead_letters.event_id` | `TEXT`, lower case with hyphens | `uuid` | `uuid` (`UuidValue`) |
-| Text | names, types, `stream_id`, `status`, `current_step`, `failure_reason`, `holder` … | `TEXT` | `text` | `text` (`String`) |
-| Integer | versions, positions, counts, `counters.value` | `INTEGER` | `bigint` | `bigint` (`int`) |
-| Auto-numbered | `events.position` (D1), `events.seq`, `dead_letters.id` | `INTEGER PRIMARY KEY AUTOINCREMENT` | `bigserial` | Serverpod's `id` |
-| Timestamp | `occurred_at`, `created_at`, `updated_at`, `processed_at`, `started_at`, `completed_at` | `TEXT`, ISO 8601 in UTC with milliseconds (`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`) | `timestamptz` | `timestamp without time zone`, in UTC (`DateTime`) |
-| Epoch ms | `locks.expires_at` | `INTEGER` | `bigint` | `bigint` (`int`) |
-| JSON | `data`, `metadata`, `state`, `payload`, `result`, `compensations` | `TEXT` | `jsonb` | `json` |
+Every column has one of seven kinds. An adapter stores each kind in a type of its database that keeps the kind's rule; [`schema/README.md`](schema/README.md) gives the types the D1, SQLite, PostgreSQL and Serverpod adapters use, as examples.
 
-- **D1 and SQLite:** `WITHOUT ROWID` on tables whose key isn't an auto-numbered integer. `ON CONFLICT DO NOTHING/UPDATE` for idempotent inserts. On D1, `db.batch(stmts)` is the atomic multi-statement write.
-- **Serverpod** creates the tables from its model files rather than from `schema/postgres/`, so it gets the types its model types map to. Every Serverpod table also has an `id bigserial` primary key: on `dead_letters` it is the listed `id`, on `events` it stands in for `seq`, and on every other table it is an extra column, and the listed primary key is a unique key instead. A Serverpod port's schema test checks the `postgres` entries of `columns.json` with this table's Serverpod types (`allowed_extras` there).
+| Kind | Columns | Rule |
+|---|---|---|
+| `uuid` | `event_id`, `causation_id`, `correlation_id`, `command_causation_id`, `saga_id`, `source_uuid`, `command_id`, `last_seen`, `failed_event_id`, and `processed_events.event_id`, `dead_letters.event_id` | A UUID (§28). Stored or compared as text: lower case with hyphens, 36 characters |
+| `text` | names, types, `stream_id`, `status`, `current_step`, `failure_reason`, `holder` … | A UTF-8 string of any length. `''` is a value, distinct from null |
+| `int64` | versions, positions under the sequenced model, counts, `counters.value`, `schema_revision.revision` | A signed 64-bit integer |
+| `autonumber` | `events.position` (at-insert), `events.seq` (sequenced), `dead_letters.id` | An `int64` the database gives on insert, greater than every one given before in that table, never reused, even after a rollback or a delete. Gaps are allowed. It is always the whole primary key |
+| `timestamp` | `occurred_at`, `created_at`, `updated_at`, `processed_at`, `started_at`, `completed_at`, `applied_at` | An instant in UTC, written with milliseconds. Stored as text: ISO 8601 with milliseconds and `Z` (`2026-12-04T09:30:00.000Z`), so text order is time order |
+| `epoch_ms` | `locks.expires_at` | An `int64` of milliseconds since 1970-01-01T00:00:00Z |
+| `json` | `data`, `metadata`, `state`, `payload`, `result`, `compensations` | A JSON document. Stored as text or in a JSON type; whitespace and key order need not be kept, so a reader compares parsed values |
+
+A column's default, where it has one, is a value of its kind: `0`, `1`, `''` or `[]`. A partial index (`events` on `seq` where `position` is null) indexes only the rows its condition holds for; a database without partial indexes indexes every row.
+
+### 27.3 Position Models
+
+How a store gives events their positions (§3.1, P4) decides two tables' shape, so every store declares one of two models:
+
+- **at-insert**: one writer at a time, so insert order is commit order. `events.position` is the autonumber primary key, and there is no `seq`, no Sequencer and no `counters` table. D1 (§24.3).
+- **sequenced**: several writers, so an autonumber key is taken before its commit and is not in commit order. `events.seq` is the autonumber primary key, in insert order; `position` is null until the Sequencer gives it from the `event-position` row of `counters`, which it locks while it does (§24.4.1). PostgreSQL and SQLite.
+
+### 27.4 Revisions and Migrations
+
+The tables change by **revisions**, numbered from 1. `model.json` lists them, the table or column each adds, and how rows saved before it are filled in:
+
+| Revision | Spec | Adds | Rows saved before it get |
+|---|---|---|---|
+| 1 | 1.0.0 | Every table and column not marked otherwise | |
+| 2 | 2.0.0 | `sagas.version`, `sagas.compensations`, `processed_commands.result`; under the sequenced model, the `event-position` row of `counters` | `version` 1, `compensations` `[]`, `result` null; the counter at the highest position, or 0 |
+| 3 | 2.2.0 | `schema_revision` | a row for each of revisions 1, 2 and 3 |
+
+- **An adapter's migrations** apply the revisions in order, each once, and insert the revision's row into `schema_revision` in the same transaction as its change. A database's revision is its highest row. A released migration never changes: a database that has applied it won't apply it again, so a change would reach new databases only. A fix is the adapter's next migration.
+- **`initialize()`** (§24.1) applies the revisions the adapter has and the database lacks.
+- **Joining a database:** an adapter that finds tables it did not create, by any adapter in any language, reads `schema_revision` and checks the tables against `model.json` through its own map from kind to type before it starts. A revision newer than it knows, or a table, column, key or type that differs, stops it with `SCHEMA_MISMATCH`, naming the table and column. Two adapters can share a database when their maps and position models agree; otherwise each needs its own.
 
 ---
 
@@ -1721,12 +1745,15 @@ Pure TypeScript types (no runtime):
 | **Idempotency** | Processing the same message twice produces the same result. |
 | **Lease** | A time-limited claim, in `tarodomain_locks`, that one replica runs a background job. Saves work; correctness never depends on it (§24.4.2). |
 | **Optimistic Concurrency** | Check version before update. If mismatch, throw and retry. |
+| **Kind** | A column's type in §27, the same for every database: an adapter maps each kind to a type of its database (§27.2). |
 | **Position** | An event's place in commit order. Catch-up reads by position, never by event ID (§3.1). |
+| **Position model** | How a store gives positions: at-insert, with one writer, or sequenced, by a Sequencer (§27.3). |
 | **Process Manager** | Long-running coordinator (saga). Reacts to events, dispatches commands. |
 | **Projection** | Read model builder. Consumes events, updates query-optimized tables. |
 | **Repository** | Abstraction for loading/saving aggregates. |
 | **Saga** | Long-running business process coordinated via events and commands. |
-| **Sequencer** | The PostgreSQL job that gives committed events their positions (§24.4.1). |
+| **Schema revision** | A numbered change to the tables of §27, recorded in `schema_revision` once applied (§27.4). |
+| **Sequencer** | The job that gives committed events their positions under the sequenced position model: PostgreSQL's (§24.4.1, §27.3). |
 | **Snapshot** | Cached aggregate state at a specific version. Speeds up replay. |
 | **Stream** | Sequence of events for a specific aggregate. Identified by `stream_id`. |
 | **Subscription** | Persistent cursor tracking which events a handler has processed. |

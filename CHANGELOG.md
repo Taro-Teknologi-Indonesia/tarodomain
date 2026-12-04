@@ -2,6 +2,12 @@
 
 Changes to the TaroDomain specification. Each entry names the README sections it changes and, in brackets, the problem it fixes from the plan's Problems to fix table (P1, P2 …).
 
+## v2.2.0 (unreleased)
+
+### Changes
+
+- §27, §22.2, §24.1, §24.2, §24.3, §24.4, §24.4.1, §26.4, Glossary: the schema is [`schema/model.json`](schema/model.json), the same for every database. Each column has a kind (`uuid`, `text`, `int64`, `autonumber`, `timestamp`, `epoch_ms`, `json`) with a rule its stored values keep, not a type per database. A store declares a position model: `at-insert` (one writer, D1) or `sequenced` (a Sequencer, PostgreSQL and SQLite). Each provider's adapter owns its migrations, a type for each kind, and its stores; [`schema/README.md`](schema/README.md) is the guide to writing one, with the D1, SQLite, PostgreSQL and Serverpod types as examples. The schema changes by numbered revisions (1, 2, 3), and the new table `schema_revision` (revision 3) records which a database is at, whichever migration tool applied them. An adapter joining a database it did not create checks it against the model first, and stops with the new configuration code `SCHEMA_MISMATCH` when it differs. The SQL directories and `columns.json` are deprecated and stay until every port's adapters ship their own migrations; `0003_schema_revision.sql` keeps them in step (Schema)
+
 ## v2.1.1 (2026-12-04)
 
 ### Changes
