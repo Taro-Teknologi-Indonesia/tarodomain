@@ -1,0 +1,29 @@
+Feature: Snapshot store
+  The SnapshotStoreAdapter (§8.1) keeps snapshots of an aggregate by
+  sourceUuid, sourceType and version. save is an idempotent upsert; the
+  store loads the latest snapshot or one at a version, and deletes the ones
+  below a version.
+
+  Each scenario is one case of cases/cases.json, named by its tag; a port's
+  test names the case ID. The runner skips them: none is tagged strong
+  or eventual.
+
+  @snapshot-store.save-upserts
+  Scenario: Saving a snapshot twice for one version keeps one row
+    Given a snapshot saved for a sourceUuid at sourceVersion 5
+    When a snapshot for the same sourceUuid and sourceVersion is saved again
+    Then count returns 1
+
+  @snapshot-store.load-latest-and-at-version
+  Scenario: loadLatest returns the highest version and loadAtVersion the one asked for
+    Given snapshots for a sourceUuid at versions 5 and 10
+    Then loadLatest returns the snapshot at version 10
+    And loadAtVersion with version 5 returns the snapshot at version 5
+    And loadAtVersion with version 7 returns null
+
+  @snapshot-store.delete-before
+  Scenario: deleteBefore removes the lower versions and returns how many
+    Given snapshots for a sourceUuid at versions 5, 10 and 15
+    When deleteBefore is called with version 15
+    Then it returns 2
+    And only the snapshot at version 15 is left

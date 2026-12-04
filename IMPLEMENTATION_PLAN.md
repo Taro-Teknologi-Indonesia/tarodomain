@@ -261,6 +261,15 @@ Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
 [x] Version line, the case list's version and the runner's package to 2.1.1, and the changelog dated. A patch: it fixes v2.1.0's P20 rule and adds no setting
 [x] make cek (Timeout with Resume "direct"), the schema check and the case list pass
 [ ] Tag v2.1.1, pushed from the owner's clone; ports move spec/ to it
+Step S4.12 · Every case as a scenario
+Files: conformance/features/*.feature (new: one per area of cases.json), cases/check.py, cases/README.md, conformance/README.md
+[x] Every case of cases.json is one Gherkin scenario in conformance/features/, tagged with its case ID and nothing the runner selects (no @strong or @eventual), so the runner skips it
+[x] check.py fails when a case has no scenario or two, a scenario names two cases, or a case tag isn't listed
+[x] check.py loses its --tested port mode: the spec checks only itself, and each port compares its tests with the scenarios in its own build
+[x] cases/README.md: a port's build checks its tests against the scenarios
+[x] python3 cases/check.py passes (128 cases, each with a scenario, 22 new feature files); the runner's npm run check still selects only its 13 HTTP scenarios
+[ ] Each port's build reads spec/conformance/features/ and fails on a scenario with no test
+[ ] Release: the case list's version and the runner's package, and a changelog line under Changes
 Phase S5 · A database-neutral schema
 The spec stops shipping SQL. It defines the tables once, without naming a database product: each column has a kind (uuid, text, int64, autonumber, timestamp, epoch_ms, json), each kind has a rule for how its values are written, and the spec's existing behaviour rules stay as they are. Each adapter package (tarodomain-rust's sqlx and Cloudflare crates, tarodomain-go-postgres …) owns its migrations, its map from kinds to its database's types, and its repositories. Everything an adapter needs is in this repo, so it reaches every port through its spec/ submodule. The dialect files stay until every port has moved off them, so no port breaks when it moves its pin: no step here is a breaking change.
 Step S5.1 · model.json

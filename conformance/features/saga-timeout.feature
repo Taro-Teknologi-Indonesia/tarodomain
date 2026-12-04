@@ -1,0 +1,117 @@
+Feature: Saga timeout
+  The SagaTimeoutScheduler (§19.1) finds sagas that are RUNNING or
+  COMPENSATING and have not moved since a threshold, and handles each one.
+  A RUNNING saga is claimed and compensated, or failed with reason timeout
+  when its type has no compensateWhenSagaTimeout. A COMPENSATING saga is
+  resumed until its compensationWindow runs out, and then given up on (P20).
+
+  Each scenario is one case of cases/cases.json, named by its tag; a port's
+  test names the case ID. The runner skips them: none is tagged strong
+  or eventual.
+
+  Background:
+    Given a saga type whose steps register compensations on its stack
+    And a SagaTimeoutScheduler for it with a timeout
+
+  # --- The SagaTimeout event (§19.2) -----------------------------------------
+
+  @timeout.event-fields
+  Scenario: A SagaTimeout describes the saga it times out
+    Given a timed-out saga
+    When the scheduler makes its SagaTimeout
+    Then the event carries the saga's sagaType, sagaId and lastStep
+    And its sagaVersion is the version the scheduler's query read
+    And its correlationId is the sagaId
+    And the event is never stored in the event store
+
+  # --- A RUNNING saga times out ----------------------------------------------
+
+  @timeout.claims-first
+  Scenario: A RUNNING saga is claimed before it is compensated
+    Given a timed-out RUNNING saga whose type has compensateWhenSagaTimeout
+    When the scheduler dispatches its SagaTimeout
+    Then the saga is first saved COMPENSATING with expectedVersion = sagaVersion
+    And that save dispatches nothing
+    And only then is the compensation stack popped
+
+  @timeout.claim-conflict-dropped
+  Scenario: A saga that moved on before its claim is dropped
+    Given a timed-out RUNNING saga that another run saves after the query
+    When the scheduler dispatches its SagaTimeout
+    Then the claim conflicts
+    And the scheduler logs the conflict and drops the saga, without a retry
+
+  @timeout.no-handler-versioned-fail
+  Scenario: A RUNNING saga whose type has no timeout handler is failed
+    Given a timed-out RUNNING saga whose type has no compensateWhenSagaTimeout
+    When the scheduler runs
+    Then the saga is failed with reason "timeout", with the version the query read
+    But a saga that moved on after the query is left as it is
+
+  @timeout.throw-leaves-saga
+  Scenario: A retryable error leaves the saga for the next run
+    Given a timed-out RUNNING saga
+    And handling its SagaTimeout throws a retryable error
+    When the scheduler runs
+    Then the scheduler logs the error
+    And the saga is left as it is, for the next run
+    And it is never marked FAILED for that error
+
+  # --- A COMPENSATING saga times out -----------------------------------------
+
+  @timeout.resumes-compensating
+  Scenario: A COMPENSATING saga within its window is resumed
+    Given a timed-out COMPENSATING saga inside its compensationWindow
+    When the scheduler runs
+    Then no claim is saved
+    And compensateWhenSagaTimeout is not called
+    And the handler pops the next entry from the version the query read, dispatches its commands and saves
+    And the saga stays COMPENSATING while entries remain
+
+  @timeout.compensating-without-handler-resumed
+  Scenario: A COMPENSATING saga whose type has no timeout handler is resumed too
+    Given a timed-out COMPENSATING saga whose type has no compensateWhenSagaTimeout
+    When the scheduler runs
+    Then the saga is resumed like any other COMPENSATING saga
+    And it is not failed with reason "timeout"
+
+  @timeout.resume-saves-only-on-pop
+  Scenario: A resume whose dispatch fails saves nothing
+    Given a timed-out COMPENSATING saga inside its compensationWindow
+    And the dispatch of the popped entry's commands fails
+    When the scheduler runs
+    Then nothing is saved
+    And the saga's version and updatedAt are as the query read them
+    And so its compensationWindow keeps running
+
+  # --- Giving up (P20) -------------------------------------------------------
+
+  @timeout.gives-up-past-window
+  Scenario: A COMPENSATING saga past its window is given up on
+    Given a COMPENSATING saga whose now - updatedAt has reached its compensationWindow
+    When the scheduler runs
+    Then the handler is not called
+    And the saga is failed with reason "compensation-stuck"
+    And its compensations keep the steps still on the stack
+    And a SAGA_COMPENSATION_STUCK dead letter naming those steps is written in the same unit of work
+
+  @timeout.gives-up-on-fatal-error
+  Scenario: A non-retryable error gives up at once
+    Given a timed-out saga
+    And handling its SagaTimeout throws a non-retryable error
+    When the scheduler runs
+    Then the saga is failed with reason "compensation-stuck" at once
+    And the dead letter carries the error
+
+  @timeout.give-up-leaves-moved-saga
+  Scenario Outline: Giving up leaves alone a saga that has moved on
+    Given a COMPENSATING saga past its compensationWindow
+    And when the scheduler reloads it to give up, the saga <has moved on>
+    When the scheduler runs
+    Then <what happens>
+    And no dead letter is left
+
+    Examples:
+      | has moved on                     | what happens                                                |
+      | has ended                        | the saga is left as it is                                   |
+      | has a newer version than it read | the versioned fail conflicts and rolls back the dead letter |

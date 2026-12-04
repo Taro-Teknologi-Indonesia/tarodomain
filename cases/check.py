@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Check cases/cases.json, or a port's tests against it.
+"""Check cases/cases.json and the scenarios that write it out.
 
-    python3 cases/check.py                      # the list itself
-    python3 cases/check.py --tested IDS [--offers sequencer,wake-up-bus]
+    python3 cases/check.py
 
-The first form checks that IDs are unique and well formed, that every
-section exists in README.md, every problem in the plan's list, every
-TLA-ID model and bug config in tla-id/, and every replay file in cases/.
+Checks that IDs are unique and well formed, that every section exists in
+README.md, every problem in the plan's list, every TLA-ID model and bug
+config in tla-id/, and every replay file in cases/; and that the Gherkin in
+conformance/features/ covers the list: every case has exactly one scenario,
+tagged with its ID, and every case tag names a listed case.
 
-The second form is for a port's build: IDS is a file with the case IDs the
-port's tests name, one per line ('-' for stdin). It fails when a case that
-applies to the port has no test, or a test names a case that isn't listed.
---offers names the `only` scopes the port has. Standard library only.
+It checks the spec only. Each port checks its own tests against the
+scenarios in its own build (cases/README.md). Standard library only.
 """
 
 import argparse
@@ -82,37 +81,51 @@ def check_list(doc):
     return errors
 
 
-def check_port(doc, ids_path, offers):
-    if ids_path == "-":
-        lines = sys.stdin.read().split("\n")
-    else:
-        with open(ids_path, encoding="utf-8") as fh:
-            lines = fh.read().split("\n")
-    tested = {l.strip() for l in lines if l.strip()}
-    listed = {c["id"]: c for c in doc["cases"]}
-    errors = []
-    for cid in sorted(tested - set(listed)):
-        errors.append(f"{cid}: a test names it, but it isn't in cases.json")
-    for cid, c in sorted(listed.items()):
-        applies = not c.get("only") or any(o in offers for o in c["only"])
-        if applies and cid not in tested:
-            errors.append(f"{cid}: no test ({', '.join(c['sections'])})")
-    return errors
+FEATURES = os.path.join(ROOT, "conformance", "features")
+
+
+def scenarios(doc):
+    """Map each case ID to the scenario tagged with it, as "file:line", and
+    return the problems: a case with no scenario or two, a scenario with two
+    case tags, a case tag that isn't listed. A case tag is a tag with a case
+    ID's form; @strong and @eventual have none."""
+    errors, found, listed = [], {}, {c["id"] for c in doc["cases"]}
+    for name in sorted(os.listdir(FEATURES)):
+        if not name.endswith(".feature"):
+            continue
+        tags = []
+        with open(os.path.join(FEATURES, name), encoding="utf-8") as fh:
+            for n, line in enumerate(fh, 1):
+                text, where = line.strip(), f"features/{name}:{n}"
+                if text.startswith("@"):
+                    tags += [t[1:] for t in text.split() if ID.match(t[1:])]
+                elif re.match(r"^Scenario( Outline)?:", text):
+                    if len(tags) > 1:
+                        errors.append(f"{where}: a scenario names one case, it names {', '.join(tags)}")
+                    for cid in tags:
+                        if cid not in listed:
+                            errors.append(f"{where}: @{cid} isn't in cases.json")
+                        elif cid in found:
+                            errors.append(f"{where}: @{cid} already has a scenario at {found[cid]}")
+                        else:
+                            found[cid] = where
+                    tags = []
+                elif text and not text.startswith("#"):
+                    tags = []
+    for cid in sorted(listed - set(found)):
+        errors.append(f"{cid}: no scenario in conformance/features/")
+    return found, errors
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--tested", help="file of case IDs a port's tests name, one per line, or - for stdin")
-    ap.add_argument("--offers", default="", help="comma-separated `only` scopes the port has")
-    args = ap.parse_args()
+    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     doc = load()
     errors = check_list(doc)
-    if args.tested and not errors:
-        errors = check_port(doc, args.tested, {o for o in args.offers.split(",") if o})
+    errors += scenarios(doc)[1]
     for e in errors:
         print("FAIL", e, file=sys.stderr)
     if not errors:
-        print(f"{len(doc['cases'])} cases" + (", every applicable one tested" if args.tested else ", list OK"))
+        print(f"{len(doc['cases'])} cases, each with a scenario, list OK")
     return 1 if errors else 0
 
 

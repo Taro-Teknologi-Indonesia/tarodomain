@@ -14,6 +14,7 @@ BASE_URL=http://localhost:8080 MODE=eventual npm test
 - **`BASE_URL`**: where the bank example listens. Default `http://localhost:8080`.
 - **`MODE`**: `strong` or `eventual`, the consistency the bank example was started with. It picks the scenarios tagged `@strong` or `@eventual`. Required.
 - **Eventual checks** poll for up to 10 s, every 200 ms, until the read model, the trace or the saga catches up. In strong mode every check runs once: the answer comes after the commit. A step that says "right away" never polls.
+- Scenarios without `@strong` or `@eventual` are the case list's cases (`cases/cases.json`), one scenario per case, tagged with its case ID. Every port implements them in its own test suite, and its build checks that each one has a test (`cases/README.md`); the runner skips them.
 - `npm run check` type-checks the steps and dry-runs every scenario, with no server. CI runs it on every push.
 
 Needs Node 20.6 or later. A run starts with `GET /health` and stops there if the example isn't up.
