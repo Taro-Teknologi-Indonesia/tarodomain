@@ -42,6 +42,24 @@ Feature: HTTP endpoints
     And the two ids differ
     And both answers have status "processed"
 
+  @http.command-routing
+  Scenario Outline: Commands are POSTed to /commands/{commandName}
+    Given an app with the command OpenAccount registered and no command named "CloseUniverse"
+    When <request> is sent
+    Then the answer is <answer>
+
+    Examples:
+      | request                                                                                     | answer                                             |
+      | POST /commands/OpenAccount with a JSON object of its business fields and a new x-command-id | 200 with status "processed"                        |
+      | POST /commands/OpenAccount with a JSON object and an x-command-id already processed         | 200 with status "duplicate"                        |
+      | POST /commands/CloseUniverse with a JSON object                                             | 404 with error code COMMAND_HANDLER_NOT_REGISTERED |
+      | POST /commands/OpenAccount with the body [1, 2]                                             | 400 with error code COMMAND_VALIDATION             |
+      | POST /commands/OpenAccount with the body "open"                                             | 400 with error code COMMAND_VALIDATION             |
+      | POST /commands/OpenAccount with a body that isn't JSON                                      | 400 with error code COMMAND_VALIDATION             |
+      | GET /commands/OpenAccount                                                                   | 404, and no command is dispatched                  |
+      | POST /orders with a JSON object                                                             | 404, and no command is dispatched                  |
+      | POST /commands with a JSON object                                                           | 404, and no command is dispatched                  |
+
   # --- Correlation -----------------------------------------------------------
 
   @http.request-id-correlation
@@ -77,6 +95,31 @@ Feature: HTTP endpoints
       | answers or not  | status code | status      |
       | answers         | 200         | ok          |
       | does not answer | 503         | unavailable |
+
+  # --- The Cloudflare worker's other handlers (§26.1) ------------------------
+
+  @http.migrate
+  Scenario Outline: POST /migrate is open only with the migrate token
+    Given a Cloudflare worker for an app built <token>
+    And a database at revision 3, whose adapter's migrations reach revision 4
+    When POST /migrate is sent <header>
+    Then the answer is <answer>
+    And <migration>
+
+    Examples:
+      | token                           | header                             | answer                                     | migration                                    |
+      | with the migrate token "s3cret" | with authorization "Bearer s3cret" | 200 with { "status": "ok", "revision": 4 } | provider.initialize() has applied revision 4 |
+      | with the migrate token "s3cret" | without an authorization header    | 404, as for an unknown path                | provider.initialize() is not run             |
+      | with the migrate token "s3cret" | with authorization "Bearer wrong"  | 404, as for an unknown path                | provider.initialize() is not run             |
+      | without a migrate token         | with authorization "Bearer s3cret" | 404, as for an unknown path                | provider.initialize() is not run             |
+
+  @http.cloudflare-scheduled
+  Scenario: The Cloudflare scheduled handler runs catch-up, the saga timeouts and the cleanup job
+    Given a Cloudflare worker for an app with a projection, a saga type with a SagaTimeoutScheduler, and the cleanup job
+    When its scheduled handler is called by a Cron trigger
+    Then it runs the CronDispatcher's catch-up
+    And it runs the SagaTimeoutScheduler
+    And it runs the cleanup job
 
   # --- Errors ----------------------------------------------------------------
 

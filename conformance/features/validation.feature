@@ -32,16 +32,17 @@ Feature: Validation
     And it lists that one issue, with code <code>, naming <registration>
 
     Examples:
-      | issue                                                                                     | code                         | registration      |
-      | the event type MoneyDeposited is registered twice in the EventRegistry                    | DUPLICATE_EVENT_REGISTRATION | MoneyDeposited    |
-      | the aggregate BankAccount is registered twice                                             | INVALID_CONFIGURATION        | BankAccount       |
-      | the command OpenAccount is registered twice                                               | INVALID_CONFIGURATION        | OpenAccount       |
-      | the saga type TransferSaga is registered twice                                            | INVALID_CONFIGURATION        | TransferSaga      |
-      | two projections are registered under the name BalanceProjection                           | INVALID_CONFIGURATION        | BalanceProjection |
-      | the state-mode aggregate Customer has no stateRepositoryFactory                           | MISSING_DEPENDENCY           | Customer          |
-      | the saga type TransferSaga has no startsWhen handler                                      | INVALID_CONFIGURATION        | TransferSaga      |
-      | the projection BalanceProjection has no on[EventName] handler                             | INVALID_CONFIGURATION        | BalanceProjection |
-      | the projection BalanceProjection handles MoneyWithdrawn, which isn't in the EventRegistry | UNKNOWN_EVENT_TYPE           | MoneyWithdrawn    |
+      | issue                                                                                                                             | code                         | registration      |
+      | the event type MoneyDeposited is registered twice in the EventRegistry                                                            | DUPLICATE_EVENT_REGISTRATION | MoneyDeposited    |
+      | the aggregate BankAccount is registered twice                                                                                     | INVALID_CONFIGURATION        | BankAccount       |
+      | the command OpenAccount is registered twice                                                                                       | INVALID_CONFIGURATION        | OpenAccount       |
+      | the saga type TransferSaga is registered twice                                                                                    | INVALID_CONFIGURATION        | TransferSaga      |
+      | two projections are registered under the name BalanceProjection                                                                   | INVALID_CONFIGURATION        | BalanceProjection |
+      | the state-mode aggregate Customer has no stateRepositoryFactory                                                                   | MISSING_DEPENDENCY           | Customer          |
+      | the saga type TransferSaga has no startsWhen handler                                                                              | INVALID_CONFIGURATION        | TransferSaga      |
+      | the projection BalanceProjection has no on[EventName] handler                                                                     | INVALID_CONFIGURATION        | BalanceProjection |
+      | the projection BalanceProjection handles MoneyWithdrawn, which isn't in the EventRegistry                                         | UNKNOWN_EVENT_TYPE           | MoneyWithdrawn    |
+      | the saga type TransferSaga's continueWhen handler takes MoneyWithdrawn, which has a step in stepOf but isn't in the EventRegistry | UNKNOWN_EVENT_TYPE           | MoneyWithdrawn    |
 
   @validation.unused-event-warning
   Scenario: An event type nothing uses is a warning, not an error

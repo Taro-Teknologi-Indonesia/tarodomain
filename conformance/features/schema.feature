@@ -25,6 +25,15 @@ Feature: Database schema
     Then tarodomain_schema_revision has a row for each revision in model.json
     And the database's revision is the highest of them
 
+  @schema.revision-row-atomic
+  Scenario: A revision's row is written in the same transaction as its change
+    Given a database at revision 3
+    And revision 4's migration fails after its change to tarodomain_snapshots
+    When the adapter applies revision 4
+    Then the migration's transaction rolls back
+    And tarodomain_snapshots has its revision 3 primary key
+    And tarodomain_schema_revision has no row for revision 4, so the database's revision is still 3
+
   @schema.fills-older-rows
   Scenario: Rows written before a revision are filled in as it says
     Given a database at revision 1 with a saga, a command mark and an event at position 7
@@ -34,6 +43,35 @@ Feature: Database schema
     And the command mark's result is null
     And under the sequenced model the event-position counter is 7
     And the snapshot is still there
+
+  @schema.join-applies-missing
+  Scenario Outline: Joining a database that matches the model at its revision applies the missing revisions
+    Given a database made by another tool, whose tables match model.json at revision <revision> through the adapter's map
+    And <revision rows>
+    And the adapter's migrations reach revision 4
+    When the adapter starts on it
+    Then it takes the database to be at revision <revision>
+    And it starts, and applies revisions <applied>, in order
+    And tarodomain_schema_revision then has a row for each of revisions 1, 2, 3 and 4
+
+    Examples:
+      | revision | revision rows                                                                          | applied                                                              |
+      | 3        | its tarodomain_schema_revision has rows for revisions 1, 2 and 3                       | 4                                                                    |
+      | 2        | it has no tarodomain_schema_revision table, and tarodomain_sagas has a version column  | 3 and 4, revision 3's migration inserting the rows for 1, 2 and 3    |
+      | 1        | it has no tarodomain_schema_revision table, and tarodomain_sagas has no version column | 2, 3 and 4, revision 3's migration inserting the rows for 1, 2 and 3 |
+
+  @schema.autonumber-not-reused
+  Scenario Outline: An autonumber is never given again, even after a rollback
+    Given a row inserted into <table> in a transaction, which gave it <column> k
+    And that transaction <ended>
+    When another row is inserted into <table> and committed
+    Then its <column> is greater than k
+
+    Examples:
+      | table                   | column                                        | ended                                   |
+      | tarodomain_events       | position under at-insert, seq under sequenced | rolled back                             |
+      | tarodomain_dead_letters | id                                            | rolled back                             |
+      | tarodomain_events       | position under at-insert, seq under sequenced | committed, and the row was then deleted |
 
   @schema.refuses-unknown-revision
   Scenario: A database at a newer revision is refused

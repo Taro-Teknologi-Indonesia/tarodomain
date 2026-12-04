@@ -42,6 +42,7 @@ Feature: Errors
       | OPTIMISTIC_CONCURRENCY           | concurrency    | true      | 409    |
       | CONCURRENT_MODIFICATION          | concurrency    | true      | 409    |
       | SAGA_EVENT_EARLY                 | concurrency    | true      | 409    |
+      | INTERNAL_ERROR                   | infrastructure | true      | 500    |
       | EVENT_STORE_ERROR                | infrastructure | true      | 500    |
       | EVENT_APPEND_FAILED              | infrastructure | true      | 500    |
       | EVENT_LOAD_FAILED                | infrastructure | true      | 500    |
@@ -80,6 +81,23 @@ Feature: Errors
     When shouldRetry is asked about it
     Then it counts as infrastructure
     And shouldRetry returns true, so it is retried rather than dead-lettered or skipped
+
+  @errors.user-defined-code
+  Scenario: A user-defined code on a DomainError subclass keeps the domain category
+    Given user code that defines InsufficientFundsError extends DomainError, with code "INSUFFICIENT_FUNDS"
+    When an InsufficientFundsError is made
+    Then its code is "INSUFFICIENT_FUNDS"
+    And its category is domain
+    And its retryable is false
+    And its httpStatus is 400
+
+  @errors.non-framework-http-answer
+  Scenario: An error that isn't a FrameworkError reaches an HTTP caller as INTERNAL_ERROR
+    Given a command handler that throws an error that isn't a FrameworkError, with the message "connection to 10.0.0.5 refused"
+    When the command is POSTed
+    Then the answer's status is 500
+    And body.error has code INTERNAL_ERROR, category infrastructure, retryable true and message "Internal error"
+    And nothing of the original error is in the answer: not its message, its type, its stack or its cause
 
   @errors.log-level
   Scenario Outline: toLogEntry logs only domain errors as warnings

@@ -33,3 +33,10 @@ Feature: Builder
       | aggregate   | versions                  |
       | BankAccount | 10, 20, 30, …, 90 and 100 |
       | Ledger      | 100                       |
+
+  @builder.skip-validation
+  Scenario: skipValidation() builds without running the FrameworkValidator
+    Given an app the FrameworkValidator would refuse: the saga type TransferSaga declares no steps
+    When the app is built with .skipValidation()
+    Then the FrameworkValidator is not run
+    And build() returns a Framework, with no SAGA_STEPS_UNDECLARED error

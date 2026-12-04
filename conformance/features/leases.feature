@@ -34,6 +34,19 @@ Feature: Leases
     Then acquire returns true
     And "b" holds the lease until now + ttl
 
+  @leases.expiry-boundary
+  Scenario Outline: A lease is held through its expires_at, and free only after it
+    Given holder "a" acquired the lease "saga-timeouts", and its row's expires_at is <expires at>, in epoch milliseconds
+    When holder <holder> calls <call> for it at now
+    Then <call> returns <result>
+
+    Examples:
+      | expires at | holder | call    | result |
+      | now − 1    | "b"    | acquire | true   |
+      | now        | "b"    | acquire | false  |
+      | now        | "a"    | renew   | true   |
+      | now − 1    | "a"    | renew   | false  |
+
   @leases.renew-held
   Scenario: Renewing a lease the holder still holds extends it
     Given holder "a" holds the lease "saga-timeouts", not yet expired
