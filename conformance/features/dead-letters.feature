@@ -29,6 +29,19 @@ Feature: Dead letters
     When another dead letter is written
     Then its id is not the deleted entry's id
 
+  @dead-letters.list-order
+  Scenario Outline: list returns a handler's dead letters oldest first, at most 100 by default
+    Given 150 dead letters for handler "BalanceProjection", some created at the same instant, and 3 for handler "TransferSaga"
+    When list is called for "BalanceProjection" <options>
+    Then it returns <returned> of "BalanceProjection"'s dead letters, and none of "TransferSaga"'s
+    And they are ordered by created_at, and by id among those created at the same instant
+
+    Examples:
+      | options           | returned                    |
+      | without options   | the oldest 100              |
+      | with maxCount 120 | the oldest 120              |
+      | with offset 100   | the 50 after the oldest 100 |
+
   @dead-letters.count
   Scenario: count counts all dead letters, or one handler's
     Given 2 dead letters for handler "BalanceProjection" and 1 for handler "TransferSaga"
@@ -62,7 +75,7 @@ Feature: Dead letters
 
   @dead-letters.on-failure
   Scenario Outline: onFailure decides between retrying and dead-lettering
-    Given maxDeliveries is 5
+    Given a DeadLetterWriter with no maxDeliveries set, so maxDeliveries is 5
     And a handler that failed on an event with <error>, for the <deliveries>th time
     When DeadLetterWriter.onFailure is called
     Then it returns <decision>
@@ -74,6 +87,20 @@ Feature: Dead letters
       | SAGA_EVENT_EARLY      | 9          | retry         | no dead letter is written                                                                                                         |
       | a retryable error     | 4          | retry         | no dead letter is written                                                                                                         |
       | a retryable error     | 5          | dead-lettered | a dead letter holds the handler name, the event's ID and type, the event as payload, the error's code and message, and attempts 5 |
+
+  @dead-letters.no-in-process-retry
+  Scenario Outline: A failed delivery is not retried in process
+    Given a handler that throws a retryable error on an event, on its first delivery
+    When <deliverer> delivers the event to it
+    Then the handler is called once
+    And DeadLetterWriter.onFailure is called once, with deliveries 1, and returns retry
+    And the handler is not called again in that process
+    And <redelivery>
+
+    Examples:
+      | deliverer          | redelivery                                                                      |
+      | the queue consumer | the message is left for the queue to deliver again                              |
+      | the CronDispatcher | the subscription stops before the event, and the next run tries the event again |
 
   @dead-letters.replay
   Scenario Outline: Replaying an entry hands its event to the named handler
@@ -128,3 +155,12 @@ Feature: Dead letters
       | fails with a retryable error every time           | 4 times | it waits 100, 200 and 400 ms, each within ±10%, before the retries, then throws the last error, since shouldRetry is false past the last attempt |
       | fails with a retryable error twice, then succeeds | 3 times | it waits 100 and 200 ms, each within ±10%, before the retries, and returns the result                                                            |
       | fails with a non-retryable error                  | once    | it throws that error, and shouldRetry returns false for it                                                                                       |
+
+  @dead-letters.retry-policy-backoff-cap
+  Scenario: The backoff doubles from 100 ms up to maxMs 5000
+    Given a RetryPolicy with maxRetries 8 and the default initialMs 100, multiplier 2 and maxMs 5000
+    And an operation that fails with a retryable error every time
+    When withRetry runs the operation
+    Then the operation is called 9 times
+    And it waits 100, 200, 400, 800, 1600, 3200, 5000 and 5000 ms before the retries, each within ±10%
+    And it then throws the last error

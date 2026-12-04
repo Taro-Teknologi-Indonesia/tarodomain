@@ -16,13 +16,47 @@ Feature: Saga timeout
   # --- The SagaTimeout event (§19.2) -----------------------------------------
 
   @timeout.event-fields
-  Scenario: A SagaTimeout describes the saga it times out
-    Given a timed-out saga
+  Scenario Outline: A SagaTimeout describes the saga it times out
+    Given a timed-out saga whose currentStep is <current step> when the scheduler's query reads it
     When the scheduler makes its SagaTimeout
-    Then the event carries the saga's sagaType, sagaId and lastStep
+    Then the event carries the saga's sagaType and sagaId
+    And its lastStep is <last step>, the saga's currentStep as the query read it
     And its sagaVersion is the version the scheduler's query read
     And its correlationId is the sagaId
     And the event is never stored in the event store
+
+    Examples:
+      | current step    | last step       |
+      | "reserve-stock" | "reserve-stock" |
+      | null            | null            |
+
+  # --- Which sagas a scheduler handles (§19.1, §19.3) ------------------------
+
+  @timeout.per-saga-type
+  Scenario: Each scheduler times out its own saga type only
+    Given a SagaTimeoutScheduler for "OrderSaga" with timeoutMs 60000
+    And a SagaTimeoutScheduler for "TransferSaga" with timeoutMs 3600000
+    And a RUNNING "OrderSaga" and a RUNNING "TransferSaga", both last updated 10 minutes ago
+    When both schedulers run
+    Then the "OrderSaga" scheduler calls loadTimedOut with sagaType "OrderSaga"
+    And the "TransferSaga" scheduler calls loadTimedOut with sagaType "TransferSaga"
+    And the "OrderSaga" saga is timed out
+    But the "TransferSaga" saga is left as it is, since its own timeout has not passed
+
+  @timeout.ended-before-handling
+  Scenario Outline: A saga that ended between the query and the handling is left as it is
+    Given a timed-out RUNNING saga whose type has compensateWhenSagaTimeout
+    And another run saves the saga <status> after the scheduler's query
+    When the scheduler dispatches its SagaTimeout
+    Then the handler finds the saga ended, writes nothing, logs it at info level and returns
+    And the scheduler does not give up on the saga
+    And no dead letter is written
+    And the saga stays <status>
+
+    Examples:
+      | status    |
+      | COMPLETED |
+      | FAILED    |
 
   # --- A RUNNING saga times out ----------------------------------------------
 

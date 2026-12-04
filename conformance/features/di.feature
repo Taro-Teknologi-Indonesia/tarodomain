@@ -28,6 +28,15 @@ Feature: Dependency injection
       | with bindSingleton                    | all three are one instance, the one a resolve from the root gives           |
       | with bindTransient                    | all three are different instances                                           |
       | with bindScoped, the request lifetime | the two from A are one instance, and the one from B is a different instance |
+      | with bindInstance of an instance I    | all three are I, the instance a resolve from the root gives too             |
+
+  @di.request-from-root
+  Scenario: A request binding resolved from the root is refused
+    Given a root Container with the token "UnitOfWork" bound with bindScoped, the request lifetime
+    When "UnitOfWork" is resolved from the root container
+    Then resolve throws an error with code INVALID_CONFIGURATION
+    And no instance is kept in the root
+    But "UnitOfWork" resolved from a scope made with createScope gives an instance
 
   @di.circular-dependency
   Scenario: A cycle of factories is refused
