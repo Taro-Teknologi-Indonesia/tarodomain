@@ -64,6 +64,27 @@
 (*   "first" - the fix: the timeout first saves the saga COMPENSATING, a   *)
 (*             versioned write that dispatches nothing, and only then pops *)
 (*             the stack. A conflict there means the saga moved on.        *)
+(*                                                                         *)
+(* P20: a compensation can fail, and a COMPENSATING saga can time out with *)
+(* entries still on its stack (a run crashed, or a compensation failed).   *)
+(* A scheduler run's compensation fails up to MaxCompFails times in all:   *)
+(* retryably (the run ends, the saga is left for the next run) or not (the *)
+(* run gives up at once).                                                  *)
+(* OnCompensating: what a run does with a timed-out COMPENSATING saga.     *)
+(*   "drop"   - Rust and Go before the fix: fail it without calling the    *)
+(*              handler, so the entries still on its stack never run.      *)
+(*   "resume" - the spec (§19.1, §13.2) and the fix: handle the            *)
+(*              SagaTimeout, which goes on popping the stack, while the    *)
+(*              saga's compensationWindow lasts. Past it, or on a          *)
+(*              non-retryable error, give up: reload the saga and, if it   *)
+(*              is still active, fail it with a versioned write, keeping   *)
+(*              the unrun entries and writing a SAGA_COMPENSATION_STUCK    *)
+(*              dead letter that names them.                               *)
+(* Window: whether the compensationWindow can run out ("never", or         *)
+(* "runs-out": time passes since the saga's last save).                    *)
+(* GiveUp reads and writes the saga in one step. In the system the reload  *)
+(* and the versioned write are two, and a write in between makes the fail  *)
+(* conflict and drop the saga, which the next run finds again.             *)
 (***************************************************************************)
 MENGGUNAKAN HimpunanBilanganAsli, Barisan
 
@@ -76,10 +97,15 @@ KONSTANTA NSteps,         \* steps in the saga: 1..NSteps
           OnThrow,        \* "fail" or "skip"
           Late,           \* "continue" or "hold"
           AfterFail,      \* "ignore" or "compensate"
-          Claim           \* "none" or "first"
+          Claim,          \* "none" or "first"
+          OnCompensating, \* "drop" or "resume" (P20)
+          Window,         \* "never" or "runs-out" (P20)
+          MaxCompFails    \* failed compensations in all, of scheduler runs (P20)
 
 ASUMSI DAN OnThrow DALAM {"fail", "skip"} DAN Late DALAM {"continue", "hold"}
        DAN AfterFail DALAM {"ignore", "compensate"} DAN Claim DALAM {"none", "first"}
+       DAN OnCompensating DALAM {"drop", "resume"} DAN Window DALAM {"never", "runs-out"}
+       DAN MaxCompFails DALAM BilanganAsli
        DAN NSteps DALAM BilanganAsli DAN MaxDeliveries DALAM BilanganAsli
        DAN MaxSchedRuns DALAM BilanganAsli DAN MaxCrashes DALAM BilanganAsli
        DAN Workers IRISAN Schedulers = {}
@@ -108,17 +134,20 @@ VARIABEL occurred,    \* events that happened, in the order they happened
          schedRuns,   \* scheduler runs started so far
          crashes,     \* crashes so far
          endings,     \* ghost: times the saga row went to a terminal status it didn't have
-         restarted    \* ghost: a run that loaded the saga after the timeout dispatched a forward command
+         restarted,   \* ghost: a run that loaded the saga after the timeout dispatched a forward command
+         stuck,       \* steps named in a SAGA_COMPENSATION_STUCK dead letter (P20)
+         compFails    \* failed compensations so far (P20)
 
 vars == <<occurred, sent, deliveries, acked, local, saga, processed, seenIds, comps,
-          lease, schedRuns, crashes, endings, restarted>>
+          lease, schedRuns, crashes, endings, restarted, stuck, compFails>>
 
 Range(s) == {s[k] UNTUK k DALAM 1..Panjang(s)}
 
 \* Steps whose command succeeded: the steps compensation must undo.
 Finished == {i DALAM StepIds SEHINGGA Done(i) DALAM Range(occurred)}
 
-Started == [status BERNILAI "RUNNING", step BERNILAI 0, stack BERNILAI <<>>, stale BERNILAI SALAH]
+Started == [status BERNILAI "RUNNING", step BERNILAI 0, stack BERNILAI <<>>, stale BERNILAI SALAH,
+            out BERNILAI SALAH]
 
 \* fresh: no other run has written the saga since this run loaded it. It
 \* stands for the versioned save's version check (P1): a save by a run that
@@ -147,14 +176,15 @@ TypeOK ==
     DAN processed BAGIAN DARI Range(occurred)
     DAN saga.status DALAM {"RUNNING", "COMPENSATING", "COMPLETED", "FAILED"}
     DAN saga.step DALAM 0..NSteps DAN saga.stack DALAM Barisan(StepIds)
-    DAN saga.stale DALAM BOOLEAN
+    DAN saga.stale DALAM BOOLEAN DAN saga.out DALAM BOOLEAN
+    DAN stuck BAGIAN DARI StepIds DAN compFails DALAM 0..MaxCompFails
     DAN comps DALAM [StepIds KE BilanganAsli]
     DAN lease DALAM Schedulers GABUNG {NoRun}
     DAN schedRuns DALAM 0..MaxSchedRuns DAN crashes DALAM 0..MaxCrashes
     DAN endings DALAM BilanganAsli DAN restarted DALAM BOOLEAN
     DAN SEMUA r DALAM Runs BERLAKU
            local[r].pc DALAM {"idle", "received", "handled", "dispatched", "compensating",
-                              "popped", "emptied", "failing"}
+                              "popped", "emptied", "failing", "givingup"}
 
 Init ==
     DAN occurred   = <<>>
@@ -171,26 +201,28 @@ Init ==
     DAN crashes    = 0
     DAN endings    = 0
     DAN restarted  = SALAH
+    DAN stuck      = {}
+    DAN compFails  = 0
 
 \* The command for the last step dispatched succeeds, whatever the saga's
 \* status: a command already dispatched can't be called back.
 Occur ==
     DAN Done(sent) TIDAK DALAM Range(occurred)
     DAN occurred' = TambahBuntut(occurred, Done(sent))
-    DAN <<sent, deliveries, acked, local, saga, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes>> TETAP
+    DAN <<sent, deliveries, acked, local, saga, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* Time passes: the saga's updated_at falls before the threshold.
 Expire ==
     DAN saga.status DALAM {"RUNNING", "COMPENSATING"}
     DAN TIDAK saga.stale
     DAN saga' = [saga KECUALI !.stale = BENAR]
-    DAN <<occurred, sent, deliveries, acked, local, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes>> TETAP
+    DAN <<occurred, sent, deliveries, acked, local, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* The lease runs out, whether or not its run has finished.
 LeaseExpire ==
     DAN lease # NoRun
     DAN lease' = NoRun
-    DAN <<occurred, sent, deliveries, acked, local, saga, processed, seenIds, comps, schedRuns, endings, restarted, crashes>> TETAP
+    DAN <<occurred, sent, deliveries, acked, local, saga, processed, seenIds, comps, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* The queue hands e to idle worker w. Step 1: an event already processed
 \* is acked and goes no further.
@@ -204,7 +236,7 @@ Receive(w) ==
                MAKA acked' = acked GABUNG {e} DAN local TETAP
                SELAINNYA local' = [local KECUALI ![w] = [Idle KECUALI !.pc = "received", !.ev = e]]
                          DAN acked TETAP
-    DAN <<occurred, sent, saga, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes>> TETAP
+    DAN <<occurred, sent, saga, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* Scheduler run s takes the free lease, finds the saga timed out
 \* (loadTimedOut), and builds a SagaTimeout with a fresh ID.
@@ -215,8 +247,12 @@ Query(s) ==
     DAN saga.status DALAM {"RUNNING", "COMPENSATING"} DAN saga.stale
     DAN lease' = s
     DAN schedRuns' = schedRuns + 1
-    DAN local' = [local KECUALI ![s] = [Idle KECUALI !.pc = "received", !.ev = Timeout(schedRuns + 1)]]
-    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, endings, restarted, crashes>> TETAP
+    \* P20: a COMPENSATING saga is given up on, unrun ("drop") or past its window
+    DAN MISALKAN giveUp == saga.status = "COMPENSATING" DAN (OnCompensating = "drop" ATAU saga.out)
+        HASILNYA local' = [local KECUALI ![s] =
+                              [Idle KECUALI !.pc = JIKA giveUp MAKA "givingup" SELAINNYA "received",
+                                            !.ev = Timeout(schedRuns + 1)]]
+    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* A run ends: a worker's event has been acked, a scheduler run lets the
 \* lease go if it still holds it.
@@ -244,15 +280,15 @@ Load(r) ==
                  \* SagaAlreadyCompletedError: §19.1 step 3, or the fix
                  HASILNYA JIKA OnThrow = "fail"
                           MAKA DAN local' = [local KECUALI ![r] = [base KECUALI !.pc = "failing"]]
-                               DAN <<lease, processed, acked>> TETAP
-                          SELAINNYA Finish(r) DAN <<processed, acked>> TETAP
+                               DAN <<lease, processed, acked, stuck, compFails>> TETAP
+                          SELAINNYA Finish(r) DAN <<processed, acked, stuck, compFails>> TETAP
            ATAU e[1] = "Timeout"
                  \* compensateWhenSagaTimeout; with Claim "first", Save stores
                  \* COMPENSATING ("popped": save, then compensate) before any pop
                  HASILNYA DAN local' = [local KECUALI ![r] =
                                   [base KECUALI !.pc = JIKA Claim = "first" MAKA "popped" SELAINNYA "compensating",
                                                 !.snap = [s KECUALI !.status = "COMPENSATING"]]]
-                          DAN <<lease, processed, acked>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
            ATAU s.status = "COMPLETED" ATAU (s.status = "FAILED" DAN AfterFail = "ignore")
                  \* terminal saga: SagaAlreadyCompletedError, acked
                  HASILNYA DAN processed' = processed GABUNG {e}
@@ -261,10 +297,10 @@ Load(r) ==
            ATAU s.status = "FAILED"
                  \* the fix: undo the late step, and nothing else
                  HASILNYA DAN local' = [local KECUALI ![r] = hold]
-                          DAN <<lease, processed, acked>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
            ATAU s.status = "COMPENSATING" DAN Late = "hold"
                  HASILNYA DAN local' = [local KECUALI ![r] = hold]
-                          DAN <<lease, processed, acked>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
            ATAU s.status = "COMPENSATING"
                  \* §13.2: continueWhen runs, completedWhen completes
                  HASILNYA DAN local' = [local KECUALI ![r] =
@@ -273,24 +309,24 @@ Load(r) ==
                                   SELAINNYA [base KECUALI !.pc = "handled",
                                                         !.snap = [s KECUALI !.step = i,
                                                                             !.stack = TambahBuntut(s.stack, i)]]]
-                          DAN <<lease, processed, acked>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
            ATAU i > s.step + 1
                  \* early (P9's fix): left unacked, delivered again
                  HASILNYA DAN local' = [local KECUALI ![r] = Idle]
-                          DAN <<lease, processed, acked>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
            ATAU i = NSteps
                  \* completedWhen
                  HASILNYA DAN local' = [local KECUALI ![r] =
                                   [base KECUALI !.pc = "dispatched", !.snap.status = "COMPLETED"]]
-                          DAN <<lease, processed, acked>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
            ATAU LAINNYA
                  \* continueWhen: register step i's compensation
                  HASILNYA DAN local' = [local KECUALI ![r] =
                                   [base KECUALI !.pc = "handled",
                                                 !.snap = [s KECUALI !.step = i,
                                                                     !.stack = TambahBuntut(s.stack, i)]]]
-                          DAN <<lease, processed, acked>> TETAP
-    DAN <<occurred, sent, deliveries, saga, seenIds, comps, schedRuns, endings, restarted, crashes>> TETAP
+                          DAN <<lease, processed, acked, stuck, compFails>> TETAP
+    DAN <<occurred, sent, deliveries, saga, seenIds, comps, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* Step 6 for Done(i): dispatch the next step's command (derived ID, so a
 \* second dispatch is a duplicate the pipeline ignores).
@@ -300,7 +336,7 @@ Forward(r) ==
         HASILNYA sent' = JIKA i < NSteps DAN i + 1 > sent MAKA i + 1 SELAINNYA sent
     DAN restarted' = (restarted ATAU local[r].snap.status # "RUNNING")
     DAN local' = [local KECUALI ![r].pc = "dispatched"]
-    DAN <<occurred, deliveries, acked, saga, processed, seenIds, comps, lease, schedRuns, endings, crashes>> TETAP
+    DAN <<occurred, deliveries, acked, saga, processed, seenIds, comps, lease, schedRuns, endings, crashes, stuck, compFails>> TETAP
 
 \* Step 6 while compensating: pop the top of the stack and dispatch its
 \* compensation; the pipeline executes a command ID once.
@@ -311,15 +347,15 @@ Compensate(r) ==
         HASILNYA
         JIKA d = 0
         MAKA DAN local' = [local KECUALI ![r].pc = "emptied"]
-             DAN <<seenIds, comps>> TETAP
+             DAN <<seenIds, comps, stuck, compFails>> TETAP
         SELAINNYA MISALKAN st == l.snap.stack[d]
                   HASILNYA DAN JIKA CompId(st) DALAM seenIds
-                               MAKA <<seenIds, comps>> TETAP
+                               MAKA <<seenIds, comps, stuck, compFails>> TETAP
                                SELAINNYA DAN seenIds' = seenIds GABUNG {CompId(st)}
                                          DAN comps' = [comps KECUALI ![st] = SEKARANG + 1]
                            DAN local' = [local KECUALI ![r].pc = "popped",
                                                        ![r].snap.stack = SubBarisan(l.snap.stack, 1, d - 1)]
-    DAN <<occurred, sent, deliveries, acked, saga, processed, lease, schedRuns, endings, restarted, crashes>> TETAP
+    DAN <<occurred, sent, deliveries, acked, saga, processed, lease, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
 
 \* Steps 7-9: the versioned save. A conflict sends the run back to Load.
 \*   from "dispatched": the event is handled.
@@ -339,30 +375,67 @@ Save(r) ==
                  \* another run finished this event
                  HASILNYA DAN acked' = acked GABUNG {l.ev}
                           DAN Finish(r)
-                          DAN <<saga, processed, endings>> TETAP
+                          DAN <<saga, processed, endings, stuck, compFails>> TETAP
            ATAU TIDAK l.fresh
                  \* conflict: reload and handle again
                  HASILNYA DAN local' = [local KECUALI ![r].pc = "received"]
-                          DAN <<saga, acked, processed, lease, endings>> TETAP
+                          DAN <<saga, acked, processed, lease, endings, stuck, compFails>> TETAP
            ATAU LAINNYA
                  HASILNYA
-                 DAN saga' = [l.snap KECUALI !.status = status, !.stale = SALAH]
+                 DAN saga' = [l.snap KECUALI !.status = status, !.stale = SALAH, !.out = SALAH]
                  DAN endings' = JIKA Ends(saga.status, status) MAKA endings + 1 SELAINNYA endings
                  DAN JIKA ends
                      MAKA DAN processed' = JIKA isDone MAKA processed GABUNG {l.ev} SELAINNYA processed
                           DAN acked' = JIKA isDone MAKA acked GABUNG {l.ev} SELAINNYA acked
                           DAN FinishWritten(r)
                      SELAINNYA DAN local' = Written([local KECUALI ![r].pc = "compensating"], r)
-                               DAN <<acked, processed, lease>> TETAP
-    DAN <<occurred, sent, deliveries, seenIds, comps, schedRuns, restarted, crashes>> TETAP
+                               DAN <<acked, processed, lease, stuck, compFails>> TETAP
+    DAN <<occurred, sent, deliveries, seenIds, comps, schedRuns, restarted, crashes, stuck, compFails>> TETAP
 
 \* §19.1 step 3: sagaStore.fail, a partial update with no version check.
 FailIt(r) ==
     DAN local[r].pc = "failing"
-    DAN saga' = [saga KECUALI !.status = "FAILED", !.stale = SALAH]
+    DAN saga' = [saga KECUALI !.status = "FAILED", !.stale = SALAH, !.out = SALAH]
     DAN endings' = JIKA Ends(saga.status, "FAILED") MAKA endings + 1 SELAINNYA endings
     DAN FinishWritten(r)
-    DAN <<occurred, sent, deliveries, acked, processed, seenIds, comps, schedRuns, restarted, crashes>> TETAP
+    DAN <<occurred, sent, deliveries, acked, processed, seenIds, comps, schedRuns, restarted, crashes, stuck, compFails>> TETAP
+
+\* P20: time passes since the last save of a COMPENSATING saga, and its
+\* compensationWindow runs out. Any save of the saga starts it again.
+WindowPass ==
+    DAN Window = "runs-out"
+    DAN saga.status = "COMPENSATING" DAN saga.stale DAN TIDAK saga.out
+    DAN saga' = [saga KECUALI !.out = BENAR]
+    DAN <<occurred, sent, deliveries, acked, local, processed, seenIds, comps, lease, schedRuns, endings, restarted, crashes, stuck, compFails>> TETAP
+
+\* P20: scheduler run r's compensation fails before it takes effect. A
+\* retryable error ends the run and leaves the saga for the next one; a
+\* non-retryable one gives up at once.
+CompensateFails(r) ==
+    DAN r DALAM Schedulers
+    DAN local[r].pc = "compensating"
+    DAN Panjang(local[r].snap.stack) > 0
+    DAN compFails < MaxCompFails
+    DAN compFails' = compFails + 1
+    DAN ATAU Finish(r)
+        ATAU DAN local' = [local KECUALI ![r].pc = "givingup"]
+             DAN lease TETAP
+    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, schedRuns, endings, restarted, crashes, stuck>> TETAP
+
+\* P20: giving up. The run reloads the saga and, if it is still active,
+\* fails it with a versioned write. With "resume" the entries left on its
+\* stack go into a SAGA_COMPENSATION_STUCK dead letter; with "drop" they are
+\* lost. A saga that has ended is left as it is.
+GiveUp(r) ==
+    DAN local[r].pc = "givingup"
+    DAN JIKA saga.status DALAM {"RUNNING", "COMPENSATING"}
+        MAKA DAN saga' = [saga KECUALI !.status = "FAILED", !.stale = SALAH, !.out = SALAH]
+             DAN endings' = endings + 1
+             DAN stuck' = JIKA OnCompensating = "resume" MAKA stuck GABUNG Range(saga.stack) SELAINNYA stuck
+             DAN FinishWritten(r)
+        SELAINNYA DAN Finish(r)
+                  DAN <<saga, endings, stuck>> TETAP
+    DAN <<occurred, sent, deliveries, acked, processed, seenIds, comps, schedRuns, restarted, crashes, compFails>> TETAP
 
 \* Run r dies mid-handler: its in-memory state is lost. A worker's event,
 \* not yet acked, comes back through redelivery; a scheduler run's lease
@@ -372,7 +445,7 @@ Crash(r) ==
     DAN crashes < MaxCrashes
     DAN crashes' = crashes + 1
     DAN local' = [local KECUALI ![r] = Idle]
-    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, lease, schedRuns, endings, restarted>> TETAP
+    DAN <<occurred, sent, deliveries, acked, saga, processed, seenIds, comps, lease, schedRuns, endings, restarted, stuck, compFails>> TETAP
 
 \* Nothing left to do: the last command dispatched has finished, every run
 \* is idle, no event can be delivered, and no scheduler run can start.
@@ -384,11 +457,12 @@ Stopped ==
     DAN vars TETAP
 
 Next ==
-    ATAU Occur ATAU Expire ATAU LeaseExpire
+    ATAU Occur ATAU Expire ATAU LeaseExpire ATAU WindowPass
     ATAU ADA w DALAM Workers SEHINGGA Receive(w)
     ATAU ADA s DALAM Schedulers SEHINGGA Query(s)
     ATAU ADA r DALAM Runs SEHINGGA
             ATAU Load(r) ATAU Forward(r) ATAU Compensate(r) ATAU Save(r) ATAU FailIt(r) ATAU Crash(r)
+            ATAU CompensateFails(r) ATAU GiveUp(r)
     ATAU Stopped
 
 Spec == Init DAN SELALU [Next] ATAU STUTTERING vars
@@ -422,4 +496,14 @@ EveryFinishedStepCompensated ==
      DAN SEMUA r DALAM Runs BERLAKU local[r].pc = "idle"
      DAN Range(occurred) BAGIAN DARI acked)
     BERARTI SEMUA i DALAM Finished BERLAKU comps[i] = 1
+
+\* P20: no compensation is lost. Once the saga has failed and every event
+\* that happened has been handled, every finished step has been compensated,
+\* or is named in a SAGA_COMPENSATION_STUCK dead letter for an operator to
+\* replay. EveryFinishedStepCompensated with the dead letter allowed for.
+NoCompensationLost ==
+    (DAN saga.status = "FAILED"
+     DAN SEMUA r DALAM Runs BERLAKU local[r].pc = "idle"
+     DAN Range(occurred) BAGIAN DARI acked)
+    BERARTI SEMUA i DALAM Finished BERLAKU comps[i] = 1 ATAU i DALAM stuck
 =============================================================================

@@ -54,6 +54,12 @@ Files: tla-id/StrongSaga.tlaid, tla-id/StrongSaga.cfgid, tla-id/StrongSaga_bug_o
 [x] StrongSaga_bug_overlay finds a counterexample: the handler saves first, but a load inside the unit of work reads only committed rows, as a D1 batch does when nothing keeps its pending rows; E2 misses the save the same way
 [x] StrongSaga.cfgid passes: the handler saves first and loads see the unit's own writes. With no other writer, C1's attempt commits with the saga COMPLETED; with one, its conflict reruns the whole attempt (P16)
 [x] Findings: a P18 row in tla-id/README.md
+Step S1.10 · P20 model: a stuck compensation
+Files: tla-id/Timeout.tlaid, tla-id/Timeout.cfgid, tla-id/Timeout_bug_drop.cfgid, tla-id/README.md (the other Timeout_bug configs gain the new constants)
+[x] The Timeout model gains a compensation that can fail, retryably or not (MaxCompFails), a compensationWindow that can run out (Window), and the choice of what a run does with a timed-out COMPENSATING saga (OnCompensating). New invariant NoCompensationLost: every finished step is compensated, or named in a SAGA_COMPENSATION_STUCK dead letter
+[x] Timeout_bug_drop finds a counterexample: a COMPENSATING saga that times out is failed without its stack being run, as Rust and Go do (P20)
+[x] Timeout.cfgid passes with the fix (5,450,016 distinct states), with EndsOnce and the P11–P14 invariants; NoCompensationLost replaces EveryFinishedStepCompensated there. The fixed config does reach a give-up
+[x] Findings: a P20 row in tla-id/README.md
 Phase S2 · Spec text
 Every step edits README.md and adds its line to CHANGELOG.md.
 Step S2.1 · P1: versioned saga save

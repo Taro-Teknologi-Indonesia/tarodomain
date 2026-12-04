@@ -10,10 +10,13 @@ KONSTANTA
     Late = "hold"
     AfterFail = "compensate"
     Claim = "first"
+    OnCompensating = "resume"
+    Window = "runs-out"
+    MaxCompFails = 1
 INVARIAN TypeOK
 INVARIAN EachStepCompensatedAtMostOnce
 INVARIAN OnlyFinishedStepsCompensated
 INVARIAN EndsOnce
 INVARIAN CompletedNotCompensated
 INVARIAN NoRestart
-INVARIAN EveryFinishedStepCompensated
+INVARIAN NoCompensationLost

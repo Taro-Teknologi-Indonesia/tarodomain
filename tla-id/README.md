@@ -153,6 +153,7 @@ when the model's `X.cfgid` passes with the fix; it is *fixed* once its spec-text
 | P17 | A saga step runs zero times: the nested command's mark is written outside the unit of work (§11.1 step 3), so after a rollback the retried attempt skips the command as a repeat | `NestedStrong` | `NestedStrong_bug_mark` | `SagaStepRunsOnce` | fixed (the mark is in the unit of work); spec text S2.13 |
 | P18 | A strong-mode saga never reaches its next step: the saga handler dispatches before it saves (§13.3 steps 6 and 7), so the nested command's event reaches the saga before the save that would show it the step, and finds no saga (skipped, §13.3 step 4) or a step behind (early, P9). Saving first is not enough on D1, whose load reads only committed rows while the save waits in the batch | `StrongSaga` | `StrongSaga_bug_order`, `StrongSaga_bug_overlay` | `SagaCompletesWithC1` | fixed (inside a unit of work the handler saves first, and loads see the unit's own writes); spec text S2.14 |
 | P19 | An early saga event is retried forever: when the step before it is never saved, the queue retries it until the platform drops it, and catch-up stops at it for good | none | none | none | fixed (found in review, not by a model: an early-event window, then a dead letter); spec text S2.15 |
+| P20 | A compensation is lost or retried forever: a COMPENSATING saga times out with entries still on its stack (a run crashed, or a compensation failed). Rust and Go fail it without calling the handler, so those compensations never run; the spec resumes it on every run, so one that always fails is retried forever | `Timeout` | `Timeout_bug_drop` | `NoCompensationLost` | fixed (resume within the saga type's `compensationWindow`; past it, or on a non-retryable error, a versioned fail that keeps the unrun entries and a `SAGA_COMPENSATION_STUCK` dead letter); spec text S2.19 |
 
 P6 (tenant ID) was dropped: a tenant is the application's concern, not the framework's, so it has no row.
 
@@ -175,6 +176,15 @@ What the `Timeout` model also shows:
   not from the overlap. `Timeout_bug_fail` needs only one scheduler run.
 - §19.1 step 2.3, a saga type with no `compensateWhenSagaTimeout` (the scheduler calls
   `sagaStore.fail` directly), is not modeled. That `fail` has P11's race too; Step S2.11 decides it.
+- P20: a compensation can fail (`MaxCompFails`), retryably or not, and the `compensationWindow` can
+  run out (`Window = "runs-out"`). Giving up keeps the unrun entries in a `SAGA_COMPENSATION_STUCK`
+  dead letter, so `NoCompensationLost` replaces `EveryFinishedStepCompensated` in `Timeout.cfgid`; it
+  is the same invariant with the dead letter allowed for. `EndsOnce` still holds: giving up fails the
+  saga only while it is active, with a versioned write, so the race of P11 doesn't come back. The
+  fixed config does reach a give-up (a check that `stuck` stays empty fails), so the invariant isn't
+  passing for want of one. Giving up reads and writes the saga in one step; in the system it is a
+  reload and a versioned write, and a write in between makes the fail conflict, which the next run
+  retries.
 - The model keeps no version number. Each run has a `fresh` flag, which any other run's write clears,
   and a save by a run that isn't fresh conflicts. A version only grows, so this is P1's check, and the
   state space stays small enough for `MaxCrashes = 2`.

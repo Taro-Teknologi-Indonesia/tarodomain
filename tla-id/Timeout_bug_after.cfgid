@@ -10,4 +10,7 @@ KONSTANTA
     Late = "hold"
     AfterFail = "ignore"
     Claim = "first"
+    OnCompensating = "resume"
+    Window = "never"
+    MaxCompFails = 0
 INVARIAN EveryFinishedStepCompensated

@@ -1,0 +1,16 @@
+SPESIFIKASI Spec
+KONSTANTA
+    NSteps = 2
+    Workers = {"w1"}
+    Schedulers = {"s1", "s2"}
+    MaxDeliveries = 2
+    MaxSchedRuns = 2
+    MaxCrashes = 2
+    OnThrow = "skip"
+    Late = "hold"
+    AfterFail = "compensate"
+    Claim = "first"
+    OnCompensating = "drop"
+    Window = "never"
+    MaxCompFails = 1
+INVARIAN NoCompensationLost
