@@ -18,6 +18,13 @@ Feature: Wake-up bus
     And its message group is the correlationId
     And its deduplication ID is the first event ID
 
+  @wake-up-bus.nothing-on-rollback
+  Scenario: A rolled-back unit of work sends no WakeUp
+    Given a command whose unit of work appends events
+    When the unit of work rolls back
+    Then no WakeUp is sent
+    And none of its events can be loaded from the event store
+
   @wake-up-bus.worker-loads-by-id
   Scenario Outline: The worker loads a WakeUp's events by ID
     Given a WakeUp holding committed event IDs

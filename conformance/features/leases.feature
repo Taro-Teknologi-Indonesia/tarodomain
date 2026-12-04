@@ -34,6 +34,13 @@ Feature: Leases
     Then acquire returns true
     And "b" holds the lease until now + ttl
 
+  @leases.renew-held
+  Scenario: Renewing a lease the holder still holds extends it
+    Given holder "a" holds the lease "saga-timeouts", not yet expired
+    When holder "a" calls renew for it with a ttl
+    Then renew returns true
+    And "a" holds the lease until now + ttl
+
   @leases.renew-lost
   Scenario: Renewing a lease another holder has taken returns false
     Given holder "a" held the lease "saga-timeouts" and let it expire
@@ -52,3 +59,17 @@ Feature: Leases
       | holder | result                                      |
       | "a"    | the lease is free for any holder to acquire |
       | "b"    | "a" still holds the lease                   |
+
+  @leases.worker-runs-under-lease
+  Scenario Outline: Only the worker holding a job's lease runs the job
+    Given two worker replicas, "a" and "b"
+    And "a" holds the lease <lease>, not yet expired
+    When both try the job on their interval
+    Then "a" runs <job>
+    But "b" is refused the lease and does not run it
+
+    Examples:
+      | lease             | job                        |
+      | "sequencer"       | the Sequencer              |
+      | "cron-dispatcher" | the CronDispatcher         |
+      | "saga-timeouts"   | the saga timeout scheduler |

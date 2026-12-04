@@ -4,6 +4,7 @@ Feature: Dead letters
   DeadLetterWriter (§21.2) writes an entry once retries are exhausted, and
   replay(id) runs the entry's handler again: on an event loaded by ID, or,
   for a SAGA_COMPENSATION_STUCK entry, on the saga's remaining compensations.
+  A RetryPolicy (§21.3) retries a single call in process.
 
   Each scenario is one case of cases/cases.json, named by its tag; a port's
   test names the case ID. The runner skips them: none is tagged strong
@@ -25,6 +26,20 @@ Feature: Dead letters
     Given a dead letter that was written and then deleted
     When another dead letter is written
     Then its id is not the deleted entry's id
+
+  @dead-letters.count
+  Scenario: count counts all dead letters, or one handler's
+    Given 2 dead letters for handler "BalanceProjection" and 1 for handler "TransferSaga"
+    When count is called without a handler name, and with "BalanceProjection"
+    Then without a handler name it returns 3
+    And with "BalanceProjection" it returns 2
+
+  @dead-letters.delete-old
+  Scenario: deleteOld removes dead letters created before the given time
+    Given 2 dead letters created before a time and 1 after it
+    When deleteOld is called with that time
+    Then it returns 2
+    And only the dead letter created after it remains
 
   # --- Replay ----------------------------------------------------------------
 
@@ -57,6 +72,14 @@ Feature: Dead letters
       | succeeds | is deleted                |
       | fails    | stays, with the new error |
 
+  @dead-letters.replay-marked-is-repeat
+  Scenario: Replaying an event the handler has since marked is a repeat
+    Given a dead letter for an event and the projection "BalanceProjection"
+    And "BalanceProjection" has since handled the event and marked it in processed_events
+    When replay is called with the entry's id
+    Then the projection does not apply the event again
+    And the entry is deleted, as on success
+
   @dead-letters.replay-compensation-stuck
   Scenario Outline: Replaying a stuck compensation runs the steps still on the stack
     Given a FAILED saga whose compensations still hold "reserve-stock" then "charge-card"
@@ -72,3 +95,19 @@ Feature: Dead letters
       | outcome  | after                                                         |
       | succeeds | is deleted                                                    |
       | fails    | stays, with the new error, and "charge-card" is off the stack |
+
+  # --- RetryPolicy (§21.3) ---------------------------------------------------
+
+  @dead-letters.retry-policy-defaults
+  Scenario Outline: A default RetryPolicy retries a single call 3 times
+    Given a RetryPolicy with its defaults
+    And an operation that <fails how>
+    When withRetry runs the operation
+    Then the operation is called <calls>
+    And <outcome>
+
+    Examples:
+      | fails how                                         | calls   | outcome                                                                                                                                          |
+      | fails with a retryable error every time           | 4 times | it waits 100, 200 and 400 ms, each within ±10%, before the retries, then throws the last error, since shouldRetry is false past the last attempt |
+      | fails with a retryable error twice, then succeeds | 3 times | it waits 100 and 200 ms, each within ±10%, before the retries, and returns the result                                                            |
+      | fails with a non-retryable error                  | once    | it throws that error, and shouldRetry returns false for it                                                                                       |

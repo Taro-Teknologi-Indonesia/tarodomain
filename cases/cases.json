@@ -448,6 +448,24 @@
       "summary": "An entry written after another is deleted never gets the deleted entry's id."
     },
     {
+      "id": "dead-letters.count",
+      "kind": "contract",
+      "sections": [
+        "§21.1"
+      ],
+      "problems": [],
+      "summary": "count() returns the number of dead letters; count(handlerName) the number for that handler."
+    },
+    {
+      "id": "dead-letters.delete-old",
+      "kind": "contract",
+      "sections": [
+        "§21.1"
+      ],
+      "problems": [],
+      "summary": "deleteOld(olderThan) removes the dead letters created before that time and returns how many it removed."
+    },
+    {
       "id": "dead-letters.on-failure",
       "kind": "contract",
       "sections": [
@@ -468,6 +486,16 @@
       "summary": "replay(id) loads the event by ID and hands it to the named handler: on success the entry is deleted, on failure it stays with the new error."
     },
     {
+      "id": "dead-letters.replay-marked-is-repeat",
+      "kind": "contract",
+      "sections": [
+        "§21.2",
+        "§14.2"
+      ],
+      "problems": [],
+      "summary": "Replaying a dead letter whose event the handler has since marked processed is a repeat: the handler doesn't apply the event again, and the entry is deleted as on success."
+    },
+    {
       "id": "dead-letters.replay-compensation-stuck",
       "kind": "contract",
       "sections": [
@@ -478,6 +506,16 @@
         "P20"
       ],
       "summary": "replay(id) of a SAGA_COMPENSATION_STUCK entry runs the steps still on the saga's stack, newest first, with a versioned save per pop; the saga stays FAILED. On success the entry is deleted; on failure it stays with the new error, and the steps that ran are off the stack."
+    },
+    {
+      "id": "dead-letters.retry-policy-defaults",
+      "kind": "contract",
+      "sections": [
+        "§21.3",
+        "§22.1"
+      ],
+      "problems": [],
+      "summary": "A default RetryPolicy retries a call that fails retryably 3 times, after delays of 100, 200 and 400 ms, each within ±10%, then throws the last error; it doesn't retry a non-retryable error. shouldRetry is false for a non-retryable error and past the last attempt."
     },
     {
       "id": "leases.acquire-free",
@@ -507,6 +545,15 @@
       "summary": "acquire after expires_at succeeds for a new holder."
     },
     {
+      "id": "leases.renew-held",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2"
+      ],
+      "problems": [],
+      "summary": "renew by the holder of a lease it still holds returns true and extends the lease to now + ttl."
+    },
+    {
       "id": "leases.renew-lost",
       "kind": "contract",
       "sections": [
@@ -523,6 +570,16 @@
       ],
       "problems": [],
       "summary": "release by the holder frees the lease; release by anyone else changes nothing."
+    },
+    {
+      "id": "leases.worker-runs-under-lease",
+      "kind": "contract",
+      "sections": [
+        "§24.4.2",
+        "§26.4"
+      ],
+      "problems": [],
+      "summary": "Of two worker replicas that try a leased job (sequencer, cron-dispatcher, saga-timeouts) on the same tick, only the one whose acquire returns true runs the job; the other doesn't run it."
     },
     {
       "id": "unit-of-work.commit-atomic",
@@ -699,6 +756,47 @@
       ],
       "problems": [],
       "summary": "build() checks everything, then throws one error listing every issue with its own code and the registration it is about. The error's code is the issues' code when they share one (SAGA_STEPS_UNDECLARED for saga-steps faults alone), otherwise INVALID_CONFIGURATION."
+    },
+    {
+      "id": "validation.startup-errors",
+      "kind": "contract",
+      "sections": [
+        "§29.1"
+      ],
+      "problems": [],
+      "summary": "build() fails, with an error listing the issue and naming the registration, on a duplicate aggregate, command, saga or projection registration, a state-mode aggregate without stateRepositoryFactory, a saga without a startsWhen handler, a projection without an on[EventName] handler, and an event type referenced but not registered in the EventRegistry."
+    },
+    {
+      "id": "validation.dispatch-guard",
+      "kind": "contract",
+      "sections": [
+        "§29.2",
+        "§22.2"
+      ],
+      "problems": [],
+      "summary": "DispatchGuard refuses a command with no handler with COMMAND_HANDLER_NOT_REGISTERED and an event of an unregistered type with UNKNOWN_EVENT_TYPE. A projection with no handler for an event skips it under skip, skips it and logs a warning under warn, and throws under strict."
+    },
+    {
+      "id": "builder.consistency-override",
+      "kind": "contract",
+      "sections": [
+        "§25.1",
+        "§25.2",
+        "§11.3",
+        "§15.3"
+      ],
+      "problems": [],
+      "summary": "A command registered with { consistency } runs in that mode and the others in the mode .consistency(...) sets; getConsistencyFor returns each command's mode."
+    },
+    {
+      "id": "builder.snapshot-every-override",
+      "kind": "contract",
+      "sections": [
+        "§25.1",
+        "§6.2"
+      ],
+      "problems": [],
+      "summary": "The global snapshotEvery applies to every aggregate that sets none; an aggregate's own snapshotEvery overrides it for that aggregate."
     },
     {
       "id": "saga.starts-with-version-1",
@@ -935,6 +1033,17 @@
       "summary": "SagaRebuilder rebuilds a saga from its correlation's events without dispatching commands."
     },
     {
+      "id": "rebuild.projection-flow",
+      "kind": "contract",
+      "sections": [
+        "§20.1",
+        "§18.2",
+        "§12.3"
+      ],
+      "problems": [],
+      "summary": "rebuild(projection) calls, in order, onRebuildStart, subscriptionManager.reset (lastSeen null), processedEvents.deleteByHandler, cronDispatcher.catchUp until hasMore is false, and onRebuildComplete. callHooks false leaves out the two hooks; resetIdempotency false leaves out deleteByHandler."
+    },
+    {
       "id": "timeout.claims-first",
       "kind": "contract",
       "sections": [
@@ -956,6 +1065,20 @@
         "P12"
       ],
       "summary": "A conflict on the claim is not retried: the scheduler logs it and drops the saga."
+    },
+    {
+      "id": "timeout.pop-conflict-not-retried",
+      "kind": "contract",
+      "sections": [
+        "§13.3",
+        "§19.1",
+        "§14.2"
+      ],
+      "problems": [
+        "P12",
+        "P20"
+      ],
+      "summary": "After a claim, or on a resume, a conflict on the save of a popped entry is not retried: the handler doesn't reload, the error goes to the scheduler, which logs it and leaves the saga for the next run. Handling a SagaTimeout writes no processed_events mark."
     },
     {
       "id": "timeout.throw-leaves-saga",
@@ -1042,6 +1165,18 @@
       "summary": "Giving up reloads the saga: one that has ended is left as it is, and a conflict on the versioned fail rolls back the dead letter with it. Neither leaves a dead letter."
     },
     {
+      "id": "timeout.give-up-dead-letter-fields",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§21.1"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "The dead letter written on giving up has handlerName the saga type's handler, eventType SagaTimeout, errorCode SAGA_COMPENSATION_STUCK and a payload with sagaType, sagaId and the step names still on the stack; its eventId is the dispatched SagaTimeout's ID, or a new ID when the scheduler gave up without dispatching one."
+    },
+    {
       "id": "timeout.no-handler-versioned-fail",
       "kind": "contract",
       "sections": [
@@ -1051,7 +1186,7 @@
       "problems": [
         "P11"
       ],
-      "summary": "With no compensateWhenSagaTimeout, the scheduler fails a RUNNING saga with the version its query read; a saga that moved on is left as it is."
+      "summary": "With no compensateWhenSagaTimeout, the scheduler fails a RUNNING saga with reason timeout and the version its query read; the entries on its stack stay in compensations, unrun, and no dead letter is written. A saga that moved on is left as it is."
     },
     {
       "id": "timeout.event-fields",
@@ -1149,6 +1284,19 @@
       ]
     },
     {
+      "id": "wake-up-bus.nothing-on-rollback",
+      "kind": "contract",
+      "sections": [
+        "§24.4.3",
+        "§11.2"
+      ],
+      "problems": [],
+      "summary": "A unit of work that appends events and then rolls back sends no WakeUp.",
+      "only": [
+        "wake-up-bus"
+      ]
+    },
+    {
       "id": "wake-up-bus.worker-loads-by-id",
       "kind": "contract",
       "sections": [
@@ -1193,6 +1341,37 @@
       "summary": "An x-command-id that isn't a UUID answers 400 with INVALID_COMMAND_ID."
     },
     {
+      "id": "http.request-id-correlation",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§28.2",
+        "§2.1"
+      ],
+      "problems": [],
+      "summary": "A POSTed command's correlationId is the x-request-id header's value; without the header it is a fresh UUID, a new trace root. Either way the command's causationId is null."
+    },
+    {
+      "id": "http.invalid-request-id",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§2.2"
+      ],
+      "problems": [],
+      "summary": "An x-request-id that isn't a UUID answers 400 with INVALID_COMMAND_CORRELATION_ID, and the command is not dispatched."
+    },
+    {
+      "id": "http.fresh-command-id",
+      "kind": "contract",
+      "sections": [
+        "§26.1",
+        "§2.2"
+      ],
+      "problems": [],
+      "summary": "Without x-command-id a POSTed command's ID is a fresh UUIDv7, so the same request POSTed twice is two commands, each answered processed."
+    },
+    {
       "id": "http.health",
       "kind": "contract",
       "sections": [
@@ -1200,7 +1379,7 @@
         "§26.4"
       ],
       "problems": [],
-      "summary": "GET /health answers 200 with status ok when the database answers, 503 with status unavailable when it doesn't."
+      "summary": "GET /health answers 200 with status ok when the database answers, 503 with status unavailable when it doesn't; a container's 200 body also holds the role it runs. It runs no migration and takes no lease."
     },
     {
       "id": "http.error-body",
@@ -1209,7 +1388,44 @@
         "§22.3"
       ],
       "problems": [],
-      "summary": "An error answer's body.error holds code, category, message and retryable; context only for 4xx; never the cause."
+      "summary": "An error answer's body.error holds code, category, message and retryable; context only for 4xx (domain 400, concurrency 409), not for 5xx (infrastructure and configuration 500); never the cause."
+    },
+    {
+      "id": "container.role-selection",
+      "kind": "contract",
+      "sections": [
+        "§26.4"
+      ],
+      "problems": [],
+      "summary": "The container runs the role named by the TARODOMAIN_ROLE environment variable, or by its first argument."
+    },
+    {
+      "id": "container.migrate-exit-code",
+      "kind": "contract",
+      "sections": [
+        "§26.4",
+        "§27.4"
+      ],
+      "problems": [],
+      "summary": "The migrate role runs provider.initialize() and exits 0 when it is done, non-zero when it fails."
+    },
+    {
+      "id": "container.port-default",
+      "kind": "contract",
+      "sections": [
+        "§26.4"
+      ],
+      "problems": [],
+      "summary": "The api and worker roles listen on the port the PORT environment variable names, 8080 when it is not set."
+    },
+    {
+      "id": "container.worker-health-only",
+      "kind": "contract",
+      "sections": [
+        "§26.4"
+      ],
+      "problems": [],
+      "summary": "The worker role answers GET /health and serves nothing else: a command POSTed to it is not dispatched."
     },
     {
       "id": "errors.categories",
@@ -1222,7 +1438,7 @@
         "P5",
         "P9"
       ],
-      "summary": "Each code has its category, retryable flag and HTTP status; COMMAND_ALREADY_PROCESSED is domain and not retryable, SAGA_EVENT_EARLY is concurrency and retryable."
+      "summary": "Each of the 55 codes of §22.2 has its category's retryable flag and HTTP status: 21 domain codes (not retryable, 400), 3 concurrency codes (retryable, 409), 18 infrastructure codes (retryable, 500) and 13 configuration codes, SCHEMA_MISMATCH among them (not retryable, 500). COMMAND_ALREADY_PROCESSED is domain and not retryable, SAGA_EVENT_EARLY is concurrency and retryable."
     },
     {
       "id": "errors.unknown-error-retried",
@@ -1232,6 +1448,44 @@
       ],
       "problems": [],
       "summary": "An error that isn't a FrameworkError counts as infrastructure and is retried."
+    },
+    {
+      "id": "errors.log-level",
+      "kind": "contract",
+      "sections": [
+        "§22.3"
+      ],
+      "problems": [],
+      "summary": "toLogEntry logs a domain error as a warning, and a concurrency, infrastructure or configuration error as an error."
+    },
+    {
+      "id": "di.missing-dependency",
+      "kind": "contract",
+      "sections": [
+        "§23.2",
+        "§22.2"
+      ],
+      "problems": [],
+      "summary": "resolve of a token with no binding throws MissingDependencyError (MISSING_DEPENDENCY); resolveOrNull returns null for it; has returns false for it and true for a bound token."
+    },
+    {
+      "id": "di.lifetimes",
+      "kind": "contract",
+      "sections": [
+        "§23.2"
+      ],
+      "problems": [],
+      "summary": "A singleton is one instance per root container, the same when resolved from a scope; a transient is a new instance on every resolve; a request binding is one instance per scope, different in different scopes."
+    },
+    {
+      "id": "di.circular-dependency",
+      "kind": "contract",
+      "sections": [
+        "§23.2",
+        "§22.2"
+      ],
+      "problems": [],
+      "summary": "Resolving a token whose factory resolves, through others, the token itself throws CircularDependencyError (CIRCULAR_DEPENDENCY)."
     },
     {
       "id": "schema.matches-model",

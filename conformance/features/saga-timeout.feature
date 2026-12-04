@@ -41,11 +41,28 @@ Feature: Saga timeout
     Then the claim conflicts
     And the scheduler logs the conflict and drops the saga, without a retry
 
+  @timeout.pop-conflict-not-retried
+  Scenario Outline: A conflict on a pop's save is not retried
+    Given a timed-out saga that is <state> with "reserve-stock" on its stack
+    And another run saves the saga after <point>
+    When the scheduler dispatches its SagaTimeout
+    Then the save that pops "reserve-stock" conflicts
+    And the handler does not reload the saga and pop again
+    And the scheduler logs the conflict and leaves the saga for the next run
+    And no processed_events mark is written for the SagaTimeout
+
+    Examples:
+      | state        | point                                       |
+      | RUNNING      | the claim                                   |
+      | COMPENSATING | the query, the saga resumed without a claim |
+
   @timeout.no-handler-versioned-fail
   Scenario: A RUNNING saga whose type has no timeout handler is failed
     Given a timed-out RUNNING saga whose type has no compensateWhenSagaTimeout
     When the scheduler runs
     Then the saga is failed with reason "timeout", with the version the query read
+    And the entries on its stack stay in compensations, unrun
+    And no dead letter is written
     But a saga that moved on after the query is left as it is
 
   @timeout.throw-leaves-saga
@@ -115,3 +132,19 @@ Feature: Saga timeout
       | has moved on                     | what happens                                                |
       | has ended                        | the saga is left as it is                                   |
       | has a newer version than it read | the versioned fail conflicts and rolls back the dead letter |
+
+  @timeout.give-up-dead-letter-fields
+  Scenario Outline: The dead letter of a give-up says which saga and steps it is about
+    Given a timed-out COMPENSATING saga of type "TransferSaga" with sagaId "0190a5b2-7c3e-7000-8000-0000000000aa"
+    And "charge-card" then "reserve-stock" on its stack
+    And the scheduler gives up on it <how>
+    When the dead letter is read
+    Then its handlerName is the name of TransferSaga's saga handler
+    And its eventType is "SagaTimeout" and its errorCode is SAGA_COMPENSATION_STUCK
+    And its payload holds sagaType "TransferSaga", sagaId "0190a5b2-7c3e-7000-8000-0000000000aa" and the steps "charge-card" and "reserve-stock"
+    And its eventId is <event id>
+
+    Examples:
+      | how                                                                       | event id                                         |
+      | after its SagaTimeout's handling threw a non-retryable error              | the ID of the SagaTimeout it dispatched          |
+      | because its compensationWindow has run out, without dispatching a timeout | a new ID, not that of any SagaTimeout dispatched |
