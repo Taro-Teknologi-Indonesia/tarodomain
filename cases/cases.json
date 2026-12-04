@@ -904,7 +904,7 @@
       "problems": [
         "P12"
       ],
-      "summary": "compensateWhenSagaTimeout first saves the saga COMPENSATING with expectedVersion = sagaVersion, dispatching nothing, then pops the stack."
+      "summary": "For a RUNNING saga, compensateWhenSagaTimeout first saves the saga COMPENSATING with expectedVersion = sagaVersion, dispatching nothing, then pops the stack."
     },
     {
       "id": "timeout.claim-conflict-dropped",
@@ -939,7 +939,30 @@
       "problems": [
         "P20"
       ],
-      "summary": "A timed-out COMPENSATING saga inside its compensationWindow gets a SagaTimeout; the handler pops its next entry, saves it and dispatches its commands, and the saga stays COMPENSATING."
+      "summary": "A timed-out COMPENSATING saga inside its compensationWindow is resumed from the version the query read: no claim is saved and compensateWhenSagaTimeout is not called; the handler pops the next entry, dispatches its commands and saves, and the saga stays COMPENSATING."
+    },
+    {
+      "id": "timeout.resume-saves-only-on-pop",
+      "kind": "contract",
+      "sections": [
+        "§19.1",
+        "§13.3"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "When the popped entry's dispatch fails during a resume, nothing is saved: the saga's version and updatedAt are as the query read them, so its compensationWindow keeps running."
+    },
+    {
+      "id": "timeout.compensating-without-handler-resumed",
+      "kind": "contract",
+      "sections": [
+        "§19.1"
+      ],
+      "problems": [
+        "P20"
+      ],
+      "summary": "A timed-out COMPENSATING saga whose type has no compensateWhenSagaTimeout is resumed like any other, not failed with reason timeout."
     },
     {
       "id": "timeout.gives-up-past-window",
@@ -988,7 +1011,7 @@
       "problems": [
         "P11"
       ],
-      "summary": "With no compensateWhenSagaTimeout, the scheduler calls fail with the version its query read; a saga that moved on is left as it is."
+      "summary": "With no compensateWhenSagaTimeout, the scheduler fails a RUNNING saga with the version its query read; a saga that moved on is left as it is."
     },
     {
       "id": "timeout.event-fields",
@@ -1469,9 +1492,10 @@
       ],
       "model": "Timeout",
       "bug_configs": [
-        "Timeout_bug_drop"
+        "Timeout_bug_drop",
+        "Timeout_bug_reclaim"
       ],
-      "summary": "A compensation keeps failing while the saga is COMPENSATING and timed out; every finished step is either compensated or named in a SAGA_COMPENSATION_STUCK dead letter, and the saga is FAILED once."
+      "summary": "A compensation keeps failing while the saga is COMPENSATING and timed out; every finished step is either compensated or named in a SAGA_COMPENSATION_STUCK dead letter, the saga is FAILED once, and no resume saves the saga without popping an entry."
     }
   ]
 }

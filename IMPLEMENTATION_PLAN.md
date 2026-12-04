@@ -251,3 +251,8 @@ Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
 [x] Version line, the case list's version and the runner's package to 2.1.0, and the changelog dated
 [x] make cek (Timeout with P20), the schema check and the case list pass
 [ ] Tag v2.1.0, pushed from the owner's clone; then each port moves spec/ to it with its P20 step
+Step S4.10 · P20 again in the shared tests
+Files: cases/cases.json
+[x] New cases timeout.resume-saves-only-on-pop and timeout.compensating-without-handler-resumed. timeout.resumes-compensating says no claim and no handler; timeout.claims-first and timeout.no-handler-versioned-fail are for a RUNNING saga
+[x] replay.p20-stuck-compensation runs Timeout_bug_reclaim too
+[x] python3 cases/check.py passes (128 cases)
