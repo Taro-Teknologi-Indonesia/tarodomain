@@ -1,7 +1,7 @@
 {
   "name": "tarodomain-conformance",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Runs the TaroDomain conformance features against a port's bank example over HTTP.",
   "type": "module",
   "engines": {

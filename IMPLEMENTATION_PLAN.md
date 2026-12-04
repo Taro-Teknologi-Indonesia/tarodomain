@@ -233,3 +233,8 @@ Step S4.8 · P20 in the shared tests
 Files: cases/cases.json, cases/check.py, cases/README.md
 [x] cases.json: timeout.resumes-compensating, timeout.gives-up-past-window, timeout.gives-up-on-fatal-error, timeout.give-up-leaves-moved-saga, saga.compensation-window, dead-letters.replay-compensation-stuck, and replay.p20-stuck-compensation (Timeout, Timeout_bug_drop). timeout.throw-leaves-saga now says a retryable error, and names P20 too
 [x] check.py and the README know P20; python3 cases/check.py passes (126 cases)
+Step S4.9 · Release v2.1.0
+Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
+[x] Version line, the case list's version and the runner's package to 2.1.0, and the changelog dated
+[x] make cek (Timeout with P20), the schema check and the case list pass
+[ ] Tag v2.1.0, pushed from the owner's clone; then each port moves spec/ to it with its P20 step

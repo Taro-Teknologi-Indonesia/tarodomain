@@ -1,6 +1,6 @@
 {
   "about": "Every contract case and replay case a TaroDomain port tests. See cases/README.md.",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "only": {
     "sequencer": "The port has a store that gives positions with a Sequencer (PostgreSQL, SQLite; §24.4.1).",
     "wake-up-bus": "The port has the SQS wake-up bus (§24.4.3)."
