@@ -2,6 +2,12 @@
 
 Changes to the TaroDomain specification. Each entry names the README sections it changes and, in brackets, the problem it fixes from the plan's Problems to fix table (P1, P2 …).
 
+## Unreleased (v2.1.1)
+
+### Changes
+
+- §13.3, §19.1: a timed-out `COMPENSATING` saga is resumed with no claim and without calling `compensateWhenSagaTimeout`, popping its stack from the version the query read, so it is saved only when an entry is popped and its `compensationWindow` can run out. In v2.1.0 the claim saved it on every run, which started the window again, so a compensation that kept failing retryably was never given up on. A `COMPENSATING` saga whose type has no `compensateWhenSagaTimeout` is resumed too, where it used to be failed with `timeout` and its stack left unrun (P20)
+
 ## v2.1.0 (2026-12-04)
 
 ### Changes

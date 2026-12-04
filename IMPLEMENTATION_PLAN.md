@@ -170,6 +170,12 @@ Files: README.md, CHANGELOG.md
 [x] §22.2: SAGA_COMPENSATION_STUCK is a domain code, not retryable (21 domain codes)
 [x] §21.2: replaying a SAGA_COMPENSATION_STUCK entry runs the steps still on the stack, newest first, a versioned pop each; the saga stays FAILED
 [x] CHANGELOG: an "Unreleased (v2.1.0)" section with the P20 line
+Step S2.20 · P20 again: a compensating saga is resumed without a claim
+Files: README.md, CHANGELOG.md
+[x] §19.1 step 2: a timed-out COMPENSATING saga inside its window is resumed whether or not its saga type has compensateWhenSagaTimeout. The SagaTimeout pops from the version the query read, with no claim and without that handler, so only a pop saves the saga and the window can run out. Steps 2.3–2.5, the handler or fail('timeout'), are for a RUNNING saga only; a saga type without the handler leaves the stack unrun, with no dead letter (P20)
+[x] §13.3 and §19.1 The claim: the claim is for a RUNNING saga. A saga already COMPENSATING holds a late event without one (P13), and a claim would only move updatedAt (P20)
+[x] §19.1 Giving up: the dead letter's eventId is the SagaTimeout's, or a new one when none was dispatched
+[x] CHANGELOG: an "Unreleased (v2.1.1)" section
 Phase S3 · Schema files
 Step S3.1 · D1 schema
 Files: schema/README.md, schema/d1/0001_init.sql, schema/d1/0002_saga_version_result.sql
