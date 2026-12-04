@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check schema/ against schema/columns.json.
+"""Check schema/model.json, and the dialect files against it and columns.json.
 
     python3 schema/check.py                 # d1 and sqlite; postgres too when PGHOST is set
     python3 schema/check.py --require postgres
@@ -17,6 +17,12 @@ What it checks:
   4. Tables: each directory, applied in order to an empty database, gives
      exactly the tables, columns, keys and indexes columns.json lists for
      that dialect.
+  5. The model: schema/model.json is consistent with itself (kinds, position
+     models, keys, indexes, defaults, revisions, required rows).
+  6. Each directory against the model: the tables it gives are model.json's
+     for its position model (d1 at-insert; sqlite and postgres sequenced),
+     through MODEL_TYPES, the reference map from kind to type. The map is
+     check.py's, not the spec's: an adapter picks its own.
 """
 
 import argparse
@@ -31,6 +37,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLUMNS = os.path.join(HERE, "columns.json")
+MODEL = os.path.join(HERE, "model.json")
 DIALECTS = ["d1", "sqlite", "postgres"]
 NAME = re.compile(r"^\d{4}_[a-z0-9]+(_[a-z0-9]+)*\.sql$")
 
@@ -298,19 +305,19 @@ def expected(spec, dialect):
     return tables
 
 
-def compare(dialect, want, got):
+def compare(dialect, want, got, source="columns.json"):
     errors = []
     for name in sorted(set(want) | set(got)):
         if name not in got:
             errors.append(f"{dialect}: table {name} is missing")
             continue
         if name not in want:
-            errors.append(f"{dialect}: table {name} is not in columns.json")
+            errors.append(f"{dialect}: table {name} is not in {source}")
             continue
         w, g = want[name], got[name]
         wn, gn = [c["name"] for c in w["columns"]], [c["name"] for c in g["columns"]]
         if wn != gn:
-            errors.append(f"{dialect}: {name} columns are {gn}, columns.json says {wn}")
+            errors.append(f"{dialect}: {name} columns are {gn}, {source} says {wn}")
         gcols = {c["name"]: c for c in g["columns"]}
         for c in w["columns"]:
             gc = gcols.get(c["name"])
@@ -318,14 +325,14 @@ def compare(dialect, want, got):
                 continue
             for k in ("type", "nullable", "default", "autoincrement"):
                 if c[k] != gc[k]:
-                    errors.append(f"{dialect}: {name}.{c['name']} {k} is {gc[k]!r}, columns.json says {c[k]!r}")
+                    errors.append(f"{dialect}: {name}.{c['name']} {k} is {gc[k]!r}, {source} says {c[k]!r}")
         for k in ("primary_key", "unique"):
             if w[k] != g[k]:
-                errors.append(f"{dialect}: {name} {k} is {g[k]}, columns.json says {w[k]}")
+                errors.append(f"{dialect}: {name} {k} is {g[k]}, {source} says {w[k]}")
         for iname in sorted(set(w["indexes"]) | set(g["indexes"])):
             wi, gi = w["indexes"].get(iname), g["indexes"].get(iname)
             if wi != gi:
-                errors.append(f"{dialect}: {name} index {iname} is {gi}, columns.json says {wi}")
+                errors.append(f"{dialect}: {name} index {iname} is {gi}, {source} says {wi}")
     return errors
 
 
@@ -389,6 +396,196 @@ def build_tables(got):
     return out
 
 
+# ---------------------------------------------------------------- model.json
+
+KINDS = ["uuid", "text", "int64", "autonumber", "timestamp", "epoch_ms", "json"]
+POSITION_MODELS = ["at-insert", "sequenced"]
+MODEL_OF = {"d1": "at-insert", "sqlite": "sequenced", "postgres": "sequenced"}
+_LITE = {"uuid": "TEXT", "text": "TEXT", "int64": "INTEGER", "autonumber": "INTEGER",
+         "timestamp": "TEXT", "epoch_ms": "INTEGER", "json": "TEXT"}
+MODEL_TYPES = {
+    "d1": _LITE,
+    "sqlite": _LITE,
+    "postgres": {"uuid": "uuid", "text": "text", "int64": "bigint", "autonumber": "bigint",
+                 "timestamp": "timestamp with time zone", "epoch_ms": "bigint", "json": "jsonb"},
+}
+WHERE = re.compile(r"^([a-z_]+) is null$")
+
+
+def per_model(value, pm):
+    """A value given once, or per position model as {model: value}."""
+    if isinstance(value, dict) and set(value) <= set(POSITION_MODELS) and value:
+        return value.get(pm)
+    return value
+
+
+def in_model(entry, pm):
+    return pm in entry.get("position_models", POSITION_MODELS)
+
+
+def model_tables(model, pm):
+    """model.json's tables under one position model: columns with a plain kind and nullability."""
+    out = {}
+    for name, t in model["tables"].items():
+        if not in_model(t, pm):
+            continue
+        out[name] = {
+            "columns": [{"name": c["name"], "kind": per_model(c["kind"], pm),
+                         "nullable": per_model(c["nullable"], pm), "default": c.get("default")}
+                        for c in t["columns"] if in_model(c, pm)],
+            "primary_key": per_model(t["primary_key"], pm),
+            "unique": per_model(t.get("unique", []), pm) or [],
+            "indexes": [i for i in t.get("indexes", []) if in_model(i, pm)],
+        }
+    return out
+
+
+def default_fits(kind, v):
+    if kind == "text":
+        return isinstance(v, str)
+    if kind in ("int64", "epoch_ms"):
+        return isinstance(v, int) and not isinstance(v, bool)
+    if kind == "json":
+        return True
+    return False  # uuid, timestamp and autonumber have no default
+
+
+def check_model(model):
+    errors = []
+    E = errors.append
+    if sorted(model.get("kinds", {})) != sorted(KINDS):
+        E(f"model: kinds are {sorted(model.get('kinds', {}))}, check.py knows {sorted(KINDS)}")
+    if sorted(model.get("position_models", {})) != sorted(POSITION_MODELS):
+        E(f"model: position_models are {sorted(model.get('position_models', {}))}, check.py knows {POSITION_MODELS}")
+
+    revs = [r["revision"] for r in model.get("revisions", [])]
+    if revs != list(range(1, len(revs) + 1)):
+        E(f"model: revisions are {revs}, not 1, 2, 3 … in order")
+    last = len(revs)
+    named = set()  # revisions some table, column or required row names
+
+    def marks(where, entry):
+        for pm in entry.get("position_models", []):
+            if pm not in POSITION_MODELS:
+                E(f"model: {where} names position model {pm!r}")
+        if "position_models" in entry and not entry["position_models"]:
+            E(f"model: {where} has an empty position_models")
+        r = entry.get("revision")
+        if r is not None:
+            if not isinstance(r, int) or not 2 <= r <= last:
+                E(f"model: {where} revision {r!r} is not one of revisions 2–{last}")
+            named.add(r)
+
+    for name, t in model["tables"].items():
+        if not name.startswith("tarodomain_"):
+            E(f"model: table {name} does not start with tarodomain_")
+        marks(name, t)
+        seen = set()
+        for c in t["columns"]:
+            where = f"{name}.{c['name']}"
+            if c["name"] in seen:
+                E(f"model: {where} is listed twice")
+            seen.add(c["name"])
+            marks(where, c)
+            if "revision" in c and "revision" in t:
+                E(f"model: {where} has a revision and so does its table")
+            for k in ("kind", "nullable"):
+                v = c.get(k)
+                if isinstance(v, dict) and not set(v) <= set(POSITION_MODELS):
+                    E(f"model: {where} {k} is given for {sorted(v)}, not position models")
+            for pm in POSITION_MODELS:
+                if not in_model(c, pm):
+                    continue
+                kind, nullable = per_model(c["kind"], pm), per_model(c["nullable"], pm)
+                if kind not in KINDS:
+                    E(f"model: {where} kind {kind!r} under {pm} is not a kind")
+                if not isinstance(nullable, bool):
+                    E(f"model: {where} nullable under {pm} is not true or false")
+                if kind == "autonumber" and nullable:
+                    E(f"model: {where} is autonumber and nullable under {pm}")
+                if "default" in c and kind in KINDS and not default_fits(kind, c["default"]):
+                    E(f"model: {where} default {c['default']!r} does not suit kind {kind}")
+        for pm in POSITION_MODELS:
+            if not in_model(t, pm):
+                continue
+            mt = model_tables(model, pm)[name]
+            cols = {c["name"]: c for c in mt["columns"]}
+            pk = mt["primary_key"]
+            if not pk:
+                E(f"model: {name} has no primary key under {pm}")
+            for key, label in [(pk or [], "primary key")] + [(u, "unique key") for u in mt["unique"]] \
+                    + [(i["columns"], f"index {i['name']}") for i in mt["indexes"]]:
+                for col in key:
+                    if col not in cols:
+                        E(f"model: {name} {label} names {col}, not a column under {pm}")
+            for col in pk or []:
+                if col in cols and cols[col]["nullable"]:
+                    E(f"model: {name}.{col} is in the primary key and nullable under {pm}")
+            autos = [c["name"] for c in mt["columns"] if c["kind"] == "autonumber"]
+            if autos and autos != pk:
+                E(f"model: {name} autonumber {autos} is not the whole primary key under {pm}")
+            inames = [i["name"] for i in mt["indexes"]]
+            for n in set(inames):
+                if inames.count(n) > 1:
+                    E(f"model: {name} index {n} is listed twice under {pm}")
+            for i in mt["indexes"]:
+                if "where" in i:
+                    m = WHERE.match(i["where"])
+                    if not m or m.group(1) not in cols or not cols[m.group(1)]["nullable"]:
+                        E(f"model: {name} index {i['name']} where {i['where']!r} is not '<nullable column> is null' under {pm}")
+        for i in t.get("indexes", []):
+            marks(f"{name} index {i['name']}", i)
+
+    for r in model.get("revisions", [])[1:]:
+        for target in r.get("fills", {}):
+            tname, _, col = target.partition(".")
+            tname = tname.split(" ")[0]
+            t = model["tables"].get(tname)
+            if t is None or (col and col not in [c["name"] for c in t["columns"]]):
+                E(f"model: revision {r['revision']} fills {target!r}, not a table or column")
+    for row in model.get("required_rows", []):
+        where = f"required row in {row.get('table')}"
+        marks(where, row)
+        t = model["tables"].get(row.get("table"))
+        if t is None:
+            E(f"model: {where}: no such table")
+            continue
+        for col in row.get("row", {}):
+            if col not in [c["name"] for c in t["columns"]]:
+                E(f"model: {where} names column {col}")
+    for r in range(2, last + 1):
+        if r not in named:
+            E(f"model: revision {r} is named by no table, column or required row")
+    return errors
+
+
+def sql_default(kind, v):
+    """A model default as the normalized SQL text introspection gives."""
+    if v is None:
+        return None
+    if kind == "json":
+        return "'" + json.dumps(v, separators=(",", ":")).replace("'", "''") + "'"
+    if isinstance(v, str):
+        return "'" + v.replace("'", "''") + "'"
+    return str(v)
+
+
+def from_model(model, dialect):
+    """The tables a dialect directory must give, from model.json through MODEL_TYPES."""
+    types, tables = MODEL_TYPES[dialect], {}
+    for name, t in model_tables(model, MODEL_OF[dialect]).items():
+        tables[name] = {
+            "columns": [{"name": c["name"], "type": types[c["kind"]], "nullable": c["nullable"],
+                         "default": sql_default(c["kind"], c["default"]),
+                         "autoincrement": c["kind"] == "autonumber"} for c in t["columns"]],
+            "primary_key": t["primary_key"],
+            "unique": sorted(t["unique"]),
+            "indexes": {i["name"]: {"columns": i["columns"], "where": i.get("where"), "unique": False}
+                        for i in t["indexes"]},
+        }
+    return tables
+
+
 # ---------------------------------------------------------------- main
 
 def main():
@@ -401,6 +598,12 @@ def main():
     names, errors = migration_files()
     with open(COLUMNS, encoding="utf-8") as fh:
         spec = json.load(fh)
+    with open(MODEL, encoding="utf-8") as fh:
+        model = json.load(fh)
+    model_errors = check_model(model)
+    errors += model_errors
+    if not model_errors:
+        print(f"model: {len(model['tables'])} tables, revision {len(model['revisions'])}, consistent")
 
     hashes = spec.setdefault("files", {})
     for d in DIALECTS:
@@ -446,6 +649,11 @@ def main():
         errors += errs
         if not errs:
             print(f"{d}: {len(got[d])} tables match columns.json")
+        if not model_errors:
+            errs = compare(d, from_model(model, d), got[d], "model.json")
+            errors += errs
+            if not errs:
+                print(f"{d}: {len(got[d])} tables match model.json ({MODEL_OF[d]})")
 
     for e in errors:
         print("FAIL", e, file=sys.stderr)

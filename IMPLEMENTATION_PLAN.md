@@ -278,9 +278,9 @@ Files: schema/model.json, schema/d1/0003_schema_revision.sql, schema/sqlite/0003
 [x] python3 schema/check.py --write records 0003; the columns.json diff is the new table and the three hashes. --require postgres passes on D1, SQLite and PostgreSQL 16
 Step S5.3 · check.py checks the model
 Files: schema/check.py, .github/workflows/schema.yml
-[ ] model.json is checked against itself: every column has a known kind, defaults suit their kind, keys and indexes name existing columns, every table and column added after revision 1 is named by a revision, and every position-model mark names a defined model
-[ ] For as long as the dialect directories exist, each one is checked against model.json through a reference map from kind to type for D1, SQLite and PostgreSQL (D1 is at-insert, SQLite and PostgreSQL are sequenced). The map lives in check.py, not in the spec
-[ ] python3 schema/check.py --require postgres passes
+[x] model.json is checked against itself: every column has a known kind, defaults suit their kind, keys and indexes name existing columns, every table and column added after revision 1 is named by a revision, and every position-model mark names a defined model
+[x] For as long as the dialect directories exist, each one is checked against model.json through a reference map from kind to type for D1, SQLite and PostgreSQL (D1 is at-insert, SQLite and PostgreSQL are sequenced). The map lives in check.py, not in the spec
+[x] python3 schema/check.py --require postgres passes: the model is consistent, and D1, SQLite and PostgreSQL 16 each match columns.json and model.json. Eleven broken copies of the model (an unknown kind, a default of the wrong kind, a key or index naming a missing column, a where that isn't '<column> is null', a revision out of range or named by nothing, an unknown position model, a fill of a missing column, a nullable key column) each fail. The workflow needs no change
 Step S5.4 · The adapter guide and §27
 Files: schema/README.md, README.md (§7.3, §24.3, §24.4, §26.4, §27, Glossary), CHANGELOG.md
 [ ] schema/README.md becomes the guide for writing an adapter: read spec/schema/model.json with the standard library's JSON reader; choose a type for each kind that keeps its encoding rule; declare at-insert or sequenced; write migrations in the adapter package, one per revision, never changing a released one; record each revision in tarodomain_schema_revision; and write the adapter's schema test

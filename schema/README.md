@@ -40,7 +40,7 @@ A port whose framework creates the tables itself, such as Serverpod, copies no f
 
 [`columns.json`](columns.json) is the schema after the last file, in a form a program reads: each table's columns in order, with the type per dialect, nullability, default and whether the database numbers it, then the primary key, unique keys and indexes. Its `conventions` say how each value is written. It also records every file's sha256, which is how a changed released file is caught.
 
-[`check.py`](check.py) applies each directory, file by file and split at the semicolons, to an empty database (D1 and SQLite in memory, PostgreSQL through `psql`), and compares the result with `columns.json`. It needs only Python 3:
+[`check.py`](check.py) applies each directory, file by file and split at the semicolons, to an empty database (D1 and SQLite in memory, PostgreSQL through `psql`), and compares the result with `columns.json`. It also checks that [`model.json`](model.json) is consistent with itself, and compares each directory's tables with the model under that directory's position model (D1 at-insert, SQLite and PostgreSQL sequenced), through a map from kind to type that is check.py's own, not the spec's. It needs only Python 3:
 
 ```
 python3 schema/check.py                         # d1 and sqlite; postgres too when PGHOST is set
