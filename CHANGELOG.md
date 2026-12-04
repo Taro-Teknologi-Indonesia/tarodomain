@@ -2,7 +2,7 @@
 
 Changes to the TaroDomain specification. Each entry names the README sections it changes and, in brackets, the problem it fixes from the plan's Problems to fix table (P1, P2 …).
 
-## v2.2.0 (unreleased)
+## v2.2.0 (2026-12-04)
 
 ### Changes
 

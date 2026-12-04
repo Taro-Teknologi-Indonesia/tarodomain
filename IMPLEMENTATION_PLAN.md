@@ -305,10 +305,10 @@ Files: cases/cases.json, cases/check.py, conformance/features/schema.feature
 [ ] Each port's plan gets a box: its adapter packages own their migrations and type map, and its schema test reads spec/schema/model.json
 Step S5.6 · Release v2.2.0
 Files: README.md, CHANGELOG.md, cases/cases.json, conformance/package.json
-[ ] Only after Phase S6, which this release carries too
-[ ] Version line, the case list's version and the runner's package to 2.2.0, and the changelog dated. A minor release: it adds model.json, the revision record, the Phase S6 rules and their cases, and keeps every file a port reads today
-[ ] make cek, the schema check and the case list pass
-[ ] Tag v2.2.0, pushed from the owner's clone; ports move spec/ to it
+[x] Only after Phase S6, which this release carries too
+[x] Version line, the case list's version and the runner's package to 2.2.0, and the changelog dated. A minor release: it adds model.json, the revision record, the Phase S6 rules and their cases, and keeps every file a port reads today
+[x] make cek, the schema check and the case list pass (no Makefile here: python3 cases/check.py, 303 cases; npm run check in node:22; python3 schema/check.py --require postgres on PostgreSQL 16)
+[x] Tag v2.2.0, pushed; ports move spec/ to it
 Step S5.7 · The dialect files go
 Files: schema/d1/, schema/sqlite/, schema/postgres/, schema/columns.json (deleted), schema/check.py, .github/workflows/schema.yml, schema/README.md
 [ ] Only once every port's schema test reads model.json and its adapters ship their own migrations (the S5.5 box ticked in every port plan)
